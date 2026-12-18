@@ -104,21 +104,36 @@ function normalizeChatCompletionsUrl(raw) {
   }
 }
 
-function getLlmConfig() {
+function getLlmConfigs() {
+  const configs = [];
+  const nvidiaKey = process.env.NVIDIA_API_KEY;
+  if (nvidiaKey) {
+    const configuredModel = (process.env.NVIDIA_TRANSLATE_MODEL || '').trim();
+    configs.push({
+      kind: 'nvidia',
+      apiUrl: 'https://integrate.api.nvidia.com/v1/chat/completions',
+      apiKey: nvidiaKey,
+      rivaModel: configuredModel || process.env.NVIDIA_RIVA_MODEL || 'nvidia/riva-translate-4b-instruct-v2',
+      llmModel: configuredModel && !configuredModel.includes('riva')
+        ? configuredModel
+        : (process.env.NVIDIA_LLM_MODEL || 'qwen/qwen4-35b-a3b'),
+      extraHeaders: {},
+    });
+  }
   const genericUrl = process.env.LLM_API_URL;
   const genericModel = process.env.TRANSLATE_MODEL || process.env.LLM_MODEL;
   if (genericUrl && genericModel) {
-    return {
+    configs.push({
       kind: 'generic',
       apiUrl: normalizeChatCompletionsUrl(genericUrl),
       model: genericModel,
       apiKey: process.env.LLM_API_KEY || '',
       extraHeaders: {},
-    };
+    });
   }
   const openRouterKey = process.env.OPENROUTER_API_KEY;
   if (openRouterKey) {
-    return {
+    configs.push({
       kind: 'openrouter',
       apiUrl: 'https://openrouter.ai/api/v1/chat/completions',
       model: process.env.TRANSLATE_MODEL || process.env.OPENROUTER_TRANSLATE_MODEL || 'deepseek/deepseek-v4-flash',
@@ -127,9 +142,9 @@ function getLlmConfig() {
         'HTTP-Referer': 'https://worldmonitor.app',
         'X-Title': 'World Monitor',
       },
-    };
+    });
   }
-  return null;
+  return configs;
 }
 
 function extractJsonArray(content) {
@@ -151,6 +166,79 @@ function extractJsonArray(content) {
       if (parsed && typeof parsed === 'object' && Array.isArray(parsed.translations)) return parsed.translations;
     } catch {
       // try next candidate
+    }
+  }
+  return null;
+}
+
+function isRivaEligible(texts, targetLang) {
+  if (targetLang !== 'zh-CN' && targetLang !== 'zh-TW') return false;
+  const totalChars = texts.reduce((sum, text) => sum + text.length, 0);
+  if (totalChars > 2400) return false;
+  return texts.every((text) => /^[\x09\x0A\x0D\x20-\x7E]*$/.test(text) && /[A-Za-z]/.test(text) && guessSourceLanguage(text) === 'en');
+}
+
+async function callNvidiaChat(config, model, messages, maxTokens) {
+  try {
+    const headers = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${config.apiKey}`,
+      ...config.extraHeaders,
+    };
+    const resp = await fetch(config.apiUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        max_tokens: maxTokens,
+        messages,
+      }),
+      signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    return typeof data?.choices?.[0]?.message?.content === 'string'
+      ? data.choices[0].message.content
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function translateWithNvidia(config, texts, targetLang) {
+  const totalChars = texts.reduce((sum, text) => sum + text.length, 0);
+  const languageName = targetLang === 'zh-TW' ? 'Traditional Chinese (Taiwan)' : 'Simplified Chinese (Mainland China)';
+  const genericSystem = `You are a translation engine. Translate every string in the JSON array into ${languageName}. `
+    + 'Preserve numbers, URLs, email addresses, ticker symbols, code, HTML tags, Markdown markup and emoji. '
+    + 'Return ONLY a JSON array of strings with exactly the same length and order as the input array. Do not explain.';
+
+  const attempts = [];
+  if (isRivaEligible(texts, targetLang)) {
+    attempts.push({ model: config.rivaModel, riva: true });
+  }
+  if (!attempts.some((attempt) => attempt.model === config.llmModel)) {
+    attempts.push({ model: config.llmModel, riva: false });
+  }
+
+  for (const attempt of attempts) {
+    const messages = attempt.riva
+      ? [
+        { role: 'system', content: targetLang === 'zh-TW' ? 'en-zh-tw' : 'en-zh-cn' },
+        { role: 'user', content: JSON.stringify(texts) },
+      ]
+      : [
+        { role: 'system', content: genericSystem },
+        { role: 'user', content: JSON.stringify(texts) },
+      ];
+    const maxTokens = attempt.riva
+      ? Math.min(2048, Math.max(256, totalChars * 2 + 128))
+      : Math.min(8192, Math.max(512, totalChars * 3 + 256));
+    const content = await callNvidiaChat(config, attempt.model, messages, maxTokens);
+    const parsed = extractJsonArray(content);
+    if (Array.isArray(parsed) && parsed.length === texts.length) {
+      const mapped = parsed.map((item) => (typeof item === 'string' && item.trim() ? item.trim() : null));
+      if (mapped.some(Boolean)) return mapped;
     }
   }
   return null;
@@ -429,20 +517,24 @@ export default async function handler(req, ctx) {
     }
 
     if (missingIndices.length > 0) {
-      const llm = getLlmConfig();
-      if (llm) {
-        const llmResults = await translateWithLlm(llm, missingIndices.map((i) => texts[i]), targetLang);
+      let remaining = missingIndices.slice();
+      for (const llm of getLlmConfigs()) {
+        if (remaining.length === 0 || Date.now() >= deadline) break;
+        const subset = remaining.map((i) => texts[i]);
+        const llmResults = llm.kind === 'nvidia'
+          ? await translateWithNvidia(llm, subset, targetLang)
+          : await translateWithLlm(llm, subset, targetLang);
         if (Array.isArray(llmResults)) {
           llmResults.forEach((translated, position) => {
             if (typeof translated === 'string' && translated) {
-              results[missingIndices[position]] = translated;
+              results[remaining[position]] = translated;
             }
           });
         }
+        remaining = remaining.filter((i) => !results[i]);
       }
-      const stillMissing = missingIndices.filter((i) => !results[i]);
-      if (stillMissing.length > 0) {
-        await translateMissingWithFreeProviders(texts, stillMissing, results, deadline);
+      if (remaining.length > 0) {
+        await translateMissingWithFreeProviders(texts, remaining, results, deadline);
       }
     }
 
