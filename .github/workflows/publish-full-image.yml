@@ -36,6 +36,7 @@ jobs:
           docker build -t wm-redis-rest:ci -f docker/Dockerfile.redis-rest docker
 
       - name: Seed Redis snapshot
+        if: ${{ github.event_name != 'push' || hashFiles('seed-data/dump.rdb') == '' }}
         env:
           NASA_FIRMS_API_KEY: ${{ secrets.NASA_FIRMS_API_KEY }}
           FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
@@ -123,6 +124,7 @@ jobs:
       - name: Build full-data image
         run: |
           set -euo pipefail
+          test -s seed-data/dump.rdb
           docker build -t wm-full:ci -f docker/Dockerfile.full .
 
       - name: Smoke test full-data image
@@ -169,7 +171,7 @@ jobs:
           IMAGE: ghcr.io/amber-quartz60/worldmonitor-cn
         run: |
           set -euo pipefail
-          TAG_DATE="$(date -u +%Y%m%d)"
+          TAG_DATE="$(date -u +%Y%m%d-%H%M)"
           TAG_SHA="${GITHUB_SHA::7}"
           docker tag wm-full:ci "${IMAGE}:latest"
           docker tag wm-full:ci "${IMAGE}:full-${TAG_DATE}"
@@ -177,4 +179,4 @@ jobs:
           docker push "${IMAGE}:latest"
           docker push "${IMAGE}:full-${TAG_DATE}"
           docker push "${IMAGE}:sha-${TAG_SHA}"
-          echo "Published ${IMAGE}:latest"
+          echo "Published ${IMAGE}:full-${TAG_DATE}"

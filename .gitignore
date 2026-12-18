@@ -174,5 +174,3 @@ src-tauri/notices/*
 # Uphill run reports (.agents/uphill/ holds the config)
 .uphill/
 
-# Generated seed snapshot (workflow artifact, not source)
-seed-data/

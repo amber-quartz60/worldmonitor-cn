@@ -15122,6 +15122,20 @@
       ]
     },
     {
+      "host": "translate.google.com",
+      "provider": "translate.google.com",
+      "kind": "structured",
+      "observed": true,
+      "license": "Provider terms for this upstream API/dataset; verify before redistribution",
+      "attribution": "Credit translate.google.com and link to the original upstream API/dataset.",
+      "status": "terms-review",
+      "references": [
+        {
+          "path": "api/translate.js"
+        }
+      ]
+    },
+    {
       "host": "translate.googleapis.com",
       "provider": "translate.googleapis.com",
       "kind": "structured",

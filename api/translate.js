@@ -245,8 +245,23 @@ function splitForMyMemory(text, maxLength) {
   return chunks;
 }
 
+function guessSourceLanguage(text) {
+  if (/[\u3040-\u30ff]/.test(text)) return 'ja';
+  if (/[\uac00-\ud7af]/.test(text)) return 'ko';
+  if (/[\u0400-\u04ff]/.test(text)) return 'ru';
+  if (/[\u0600-\u06ff]/.test(text)) return 'ar';
+  if (/[\u0e00-\u0e7f]/.test(text)) return 'th';
+  if (/[\u4e00-\u9fff]/.test(text)) return 'zh-CN';
+  return 'en';
+}
+
+// MyMemory does not accept "auto" as a source language; pick a best-effort
+// source code from the text's script so the fallback actually returns data.
 async function translateWithMyMemory(text, targetLang) {
-  const pair = `auto|${googleTarget(targetLang)}`;
+  const sourceTarget = googleTarget(targetLang);
+  const sourceLang = guessSourceLanguage(text);
+  if (sourceLang.toLowerCase() === sourceTarget.toLowerCase()) return text;
+  const pair = `${sourceLang}|${sourceTarget}`;
   const chunks = splitForMyMemory(text, 450);
   const out = [];
   for (const chunk of chunks) {
@@ -265,10 +280,25 @@ async function translateWithMyMemory(text, targetLang) {
   return out.join('');
 }
 
+async function translateWithGoogleWeb(text, targetLang) {
+  const url = `https://translate.google.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(googleTarget(targetLang))}&dt=t&q=${encodeURIComponent(text)}`;
+  const resp = await fetch(url, {
+    headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' },
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+  });
+  if (!resp.ok) throw new Error(`googleWeb HTTP ${resp.status}`);
+  const data = await resp.json();
+  const segments = Array.isArray(data) && Array.isArray(data[0]) ? data[0] : [];
+  const translated = segments.map((segment) => (Array.isArray(segment) && typeof segment[0] === 'string' ? segment[0] : '')).join('');
+  if (!translated.trim()) throw new Error('googleWeb empty');
+  return translated;
+}
+
 const FREE_PROVIDERS = [
   { name: 'google', fn: translateWithGoogleA },
   { name: 'mymemory', fn: translateWithMyMemory },
   { name: 'google-client', fn: translateWithGoogleB },
+  { name: 'google-web', fn: translateWithGoogleWeb },
 ];
 
 async function translateMissingWithFreeProviders(texts, missingIndices, results, deadline) {
