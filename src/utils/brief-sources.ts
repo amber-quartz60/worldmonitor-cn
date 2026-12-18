@@ -98,7 +98,7 @@ export function renderBriefSourcesFooter(
 
   return `
     <details class="${escapeHtml(className)}">
-      <summary>Sources (${normalized.length})</summary>
+      <summary>来源（${normalized.length}）</summary>
       <div class="brief-sources-note">AI-synthesized from ${normalized.length} ${sourceWord} &middot; may contain errors${methodology}</div>
       <ol>${items}</ol>
     </details>`;

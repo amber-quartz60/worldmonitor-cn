@@ -207,7 +207,6 @@ import { replaceRawI18nKeyPlaceholders } from '@/utils/i18n-raw-key-healer';
 import { startAccountAuthHandoff } from '@/app/account-auth-handoff';
 import { TierPreferenceHandoff } from '@/app/tier-preference-handoff';
 import { initialRegionFromCache, resolveUserRegion, resolvePreciseUserCoordinates, type PreciseCoordinates } from '@/utils/user-location';
-import { showProBanner } from '@/components/ProBanner';
 import type { BreakingAlert } from '@/services/breaking-news-alerts';
 import { getAuthState, initAuthState, subscribeAuthState } from '@/services/auth-state';
 import { installSignUpResume } from '@/services/sign-up-resume';
@@ -1384,6 +1383,19 @@ export class App {
         }
         if (fixed) saveToStorage(STORAGE_KEYS.panels, panelSettings);
         localStorage.setItem(HAPPY_PANEL_FIX_KEY, 'done');
+      }
+
+      // Drop panels removed from this build (login/Pro-gated panels and other
+      // retired keys) even if an older stored layout still references them.
+      {
+        let removed = false;
+        for (const key of Object.keys(panelSettings)) {
+          if (!ALL_PANELS[key] && !isDynamicPanel(key)) {
+            delete panelSettings[key];
+            removed = true;
+          }
+        }
+        if (removed) saveToStorage(STORAGE_KEYS.panels, panelSettings);
       }
 
       console.log('[App] Loaded panel settings from storage:', Object.entries(panelSettings).filter(([_, v]) => !v.enabled).map(([k]) => k));
@@ -3118,9 +3130,6 @@ export class App {
     await this.panelLayout.init();
     markLcpDebug('wm:layout:init-complete');
     this.eventHandlers.setupSearchControls();
-    // Mount synchronously before first paint: lazy-loading the top banner shifts
-    // #panelsGrid down +45px after paint on mobile (CLS > 0.01).
-    showProBanner(this.state.container);
     this.updateConnectivityUi();
     window.addEventListener('online', this.handleConnectivityChange);
     window.addEventListener('offline', this.handleConnectivityChange);

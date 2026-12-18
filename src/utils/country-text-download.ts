@@ -61,10 +61,10 @@ export const attemptWebCountryDownload: CountryTextDownload = async (artifact, s
 
 export function countryDownloadMessage(result: CountryDownloadResult): string {
   switch (result.state) {
-    case 'attempted': return 'Download attempted. Check your browser downloads.';
-    case 'unsupported': return 'This host does not support file downloads.';
-    case 'unconfirmed': return 'The download request is unconfirmed. Check your downloads before trying again.';
-    case 'host-accepted': return 'Host accepted the download request. File completion is not confirmed.';
-    case 'error': return 'The download request could not be accepted.';
+    case 'attempted': return '已尝试下载，请检查浏览器下载目录。';
+    case 'unsupported': return '当前环境不支持文件下载。';
+    case 'unconfirmed': return '下载请求尚未确认，请先检查下载目录再重试。';
+    case 'host-accepted': return '宿主已接受下载请求，但文件是否完成尚无法确认。';
+    case 'error': return '下载请求未能被接受。';
   }
 }

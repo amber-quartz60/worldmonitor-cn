@@ -10,7 +10,6 @@ import {
   getProvenanceFacts,
   getSourcePropagandaRisk,
   getSourceTier,
-  getSourceTierBadgeTitle,
   getSourceType,
 } from '@/config/source-provenance';
 import { getCountryCentroid, ME_STRIKE_BOUNDS } from '@/services/country-geometry';
@@ -78,13 +77,8 @@ import { dedupeHeadlines } from './CountryDeepDivePanel-news-utils';
 import { assessCorroboration, corroborationFlag, evidenceFromCluster, publisherRoster } from '@/utils/corroboration-flag';
 import { describePublisherRoster, renderPublisherRosterElement } from './news/publisher-roster';
 import { decodeHtmlEntities } from '@/utils/html-entities';
-import { renderFollowButton } from '@/utils/follow-button';
-import { renderNotifyCountryLink } from '@/utils/notify-country-link';
-import { createCountryBriefSoftWall } from './CountryBriefSoftWall';
 import { ASSUMED_ROUTE_BASIS, MEASURED_LNG_BASIS, SUPPORTED_GAS_MODEL_BASES, lngSharePct, lngWindowLabel } from '@/utils/gas-model-basis';
-import { countryEvidenceMarkdownArtifact } from '@/utils/export';
-import { attemptWebCountryDownload, countryDownloadMessage, type CountryTextDownload } from '@/utils/country-text-download';
-import type { CountryEvidenceBundleInput } from '@/utils/export';
+import { attemptWebCountryDownload, type CountryTextDownload } from '@/utils/country-text-download';
 import { ciiBandForLevel } from './CountryDeepDivePanel-cii';
 import { renderDefenseIndustrialSection } from './CountryDeepDivePanel-defense-industrial';
 import { renderDemographicsCapabilitySection } from './CountryDeepDivePanel-demographics-capability';
@@ -153,23 +147,48 @@ function truncateDisruptionLabel(eventType: string, shortDescription: string): s
   return base.slice(0, DISRUPTION_LABEL_MAX_LEN - 1) + '…';
 }
 
+const LEVEL_ZH: Record<string, string> = {
+  critical: '危急', high: '高', elevated: '升高', moderate: '中等', normal: '正常', low: '低',
+};
+const TREND_ZH: Record<string, string> = {
+  rising: '上升', falling: '下降', stable: '稳定',
+};
+
+function localizedCountryName(name: string, code: string): string {
+  try {
+    const Ctor = (Intl as unknown as {
+      DisplayNames?: new (locales: string[], options: { type: 'region' }) => { of: (code: string) => string | undefined };
+    }).DisplayNames;
+    if (Ctor) {
+      const localized = new Ctor(['zh-CN'], { type: 'region' }).of(code.toUpperCase());
+      if (localized && localized.toUpperCase() !== code.toUpperCase()) return localized;
+    }
+  } catch {
+    // Fall back to the supplied English name.
+  }
+  return name;
+}
+
+function localizedLevel(level: string): string {
+  return LEVEL_ZH[String(level || '').toLowerCase()] ?? level;
+}
+
+function localizedTrend(trend: string): string {
+  return TREND_ZH[String(trend || '').toLowerCase()] ?? trend;
+}
+
 export class CountryDeepDivePanel implements CountryBriefPanel {
   private panel: HTMLElement;
   private content: HTMLElement;
   private closeButton: HTMLButtonElement;
   private currentCode: string | null = null;
   private currentName: string | null = null;
-  private currentScore: CountryScore | null = null;
   private currentSignals: CountrySignalCounts | null = null;
-  private signalCoverageNotes: readonly string[] = [];
   private currentSignalDetails: CountryDeepDiveSignalDetails | 'unavailable' | null = null;
   private qualifiedCountrySignals: import('../../shared/country-signal-observations').QualifiedCountrySignals | null = null;
   private currentBrief: string | null = null;
-  private currentBriefGeneratedAt: string | number | null = null;
-  private currentBriefCached: boolean | null = null;
   private currentBriefIsSignalRows = false;
   private historyRegistered = false;
-  private currentHeadlines: NewsItem[] = [];
   private isMaximizedState = false;
   private onCloseCallback?: () => void;
   private onStateChangeCallback?: (state: { visible: boolean; maximized: boolean }) => void;
@@ -346,7 +365,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     }
     const { card } = section;
     const body = id === 'energy' && this.hostedAtlasBody ? this.energyBody! : section.body;
-    const notice = state === 'locked' ? this.makeProLocked(reason) : this.makeEmpty(reason);
+    const notice = state === 'locked' ? this.makeEmpty('该数据源暂不可用。') : this.makeEmpty(reason);
     notice.dataset.briefState = state;
     if (id === 'signals' && state === 'unavailable' && this.signalBreakdownBody && this.signalRecentBody) {
       this.currentSignalDetails = 'unavailable';
@@ -357,7 +376,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     body.querySelector('.cdp-refresh-failure')?.remove();
     const previous = briefSectionState({ id, title: '', card, body });
     if (state === 'unavailable' && previous === 'ready') {
-      notice.textContent = `${reason} Previously loaded observations remain visible.`;
+      notice.textContent = `${reason} 之前加载的观测数据仍会显示。`;
       notice.classList.add('cdp-refresh-failure');
       body.append(notice);
     } else body.replaceChildren(notice);
@@ -374,12 +393,12 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     section.card.dataset.briefCoverage = missing.length ? 'partial' : 'complete';
     if (!missing.length) return;
     const labels: Record<string, string> = {
-      imfMacro: 'inflation and fiscal indicators', imfGrowth: 'growth and GDP',
-      imfLabor: 'employment', imfExternal: 'external trade',
-      bisDsr: 'household debt service', bisPropertyResidential: 'residential property',
-      bisPropertyCommercial: 'commercial property',
+      imfMacro: '通胀和财政指标', imfGrowth: '增长与 GDP',
+      imfLabor: '就业', imfExternal: '对外贸易',
+      bisDsr: '家庭偿债', bisPropertyResidential: '住宅地产',
+      bisPropertyCommercial: '商业地产',
     };
-    const notice = this.el('div', 'cdp-empty cdp-section-coverage', `Partial coverage. Unavailable data: ${missing.map(key => labels[key] ?? 'additional measurements').join(', ')}. Available measurements remain visible.`);
+    const notice = this.el('div', 'cdp-empty cdp-section-coverage', `覆盖不完整。缺失数据：${missing.map(key => labels[key] ?? '其他指标').join('、')}。可用指标仍会显示。`);
     notice.setAttribute('role', 'status');
     section.card.append(notice);
   }
@@ -430,14 +449,9 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     this.abortController = new AbortController();
     this.currentCode = code;
     this.currentName = country;
-    this.currentScore = score;
     this.currentSignals = signals;
-    this.signalCoverageNotes = [];
     this.currentBrief = null;
-    this.currentBriefGeneratedAt = null;
-    this.currentBriefCached = null;
     this.currentBriefIsSignalRows = false;
-    this.currentHeadlines = [];
     this.currentHeadlineCount = 0;
     this.economicIndicators = [];
     this.infrastructureByType.clear();
@@ -477,13 +491,8 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     this.close();
     this.currentCode = null;
     this.currentName = null;
-    this.currentScore = null;
     this.currentSignals = null;
-    this.signalCoverageNotes = [];
     this.currentBrief = null;
-    this.currentBriefGeneratedAt = null;
-    this.currentBriefCached = null;
-    this.currentHeadlines = [];
     this.onCloseCallback?.();
     this.onStateChangeCallback?.({ visible: false, maximized: false });
   }
@@ -542,12 +551,11 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
 
   public updateSignals(signals: CountrySignalCounts, notes: readonly string[] = []): void {
     this.currentSignals = signals;
-    this.signalCoverageNotes = notes.slice(0, 12).map(note => note.slice(0, 1600));
     this.renderInitialSignals(signals);
     const liveValues = Object.entries(signals).filter(([key]) => key !== 'isTier1').map(([, value]) => value);
     const partial = liveValues.some(value => value === null);
     if (partial) {
-      const notice = this.el('p', 'cdp-economic-source', 'Signal coverage is partial. Unavailable inputs are not evidence of zero activity.');
+      const notice = this.el('p', 'cdp-economic-source', '信号覆盖不完整。不可用的输入并不代表活动为零。');
       if (liveValues.every(value => value === null)) notice.dataset.briefState = 'unavailable';
       this.signalsBody?.prepend(notice);
     }
@@ -568,7 +576,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
   public clearQualifiedCountrySignals(): void {
     this.qualifiedCountrySignals = null;
     this.currentSignalDetails = 'unavailable';
-    this.signalBreakdownBody?.replaceChildren(this.makeEmpty('Qualified country observations are unavailable.'));
+    this.signalBreakdownBody?.replaceChildren(this.makeEmpty('经过验证的国家观测数据暂不可用。'));
     this.signalRecentBody?.replaceChildren();
     this.signalsBody?.querySelector('.cdp-qualified-coverage')?.remove();
     this.signalsBody?.querySelector('.cdp-imagery-evidence')?.remove();
@@ -581,7 +589,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     if (value.details) this.updateSignalDetails(value.details);
     else {
       this.currentSignalDetails = 'unavailable';
-      this.signalBreakdownBody?.replaceChildren(this.makeEmpty('Qualified country observations are unavailable. This is not zero activity.'));
+      this.signalBreakdownBody?.replaceChildren(this.makeEmpty('经过验证的国家观测数据暂不可用，这不代表没有活动。'));
       this.signalRecentBody?.replaceChildren();
     }
     for (const stale of this.signalsBody?.querySelectorAll('.cdp-qualified-coverage, .cdp-imagery-evidence, .cdp-water-evidence, .cdp-signals-footer') ?? []) stale.remove();
@@ -604,16 +612,16 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       const row = this.el('div', 'cdp-sources-row');
       row.dataset.family = family.family;
       // snapshotAt is when WorldMonitor fetched the source (imagery: when its rollup was computed), not when anything was measured.
-      const timeLabel = family.family === 'imagery' ? 'Computed' : 'Fetched';
-      const time = family.snapshotAt ? `${timeLabel} ${family.snapshotAt.slice(0, 16).replace('T', ' ')} UTC` : `${timeLabel}: unknown`;
+      const timeLabel = family.family === 'imagery' ? '计算于' : '获取于';
+      const time = family.snapshotAt ? `${timeLabel} ${family.snapshotAt.slice(0, 16).replace('T', ' ')} UTC` : `${timeLabel}：未知`;
       row.append(
         this.el('span', 'cdp-sources-family', family.family),
-        this.el('span', `cdp-sources-pill cdp-sources-pill-${family.state}`, `${family.state}${family.partial ? ' · partial' : ''}`),
+        this.el('span', `cdp-sources-pill cdp-sources-pill-${family.state}`, `${({ observed: '已观测', partial: '部分', unavailable: '不可用', pending: '待定', excluded: '已排除' } as Record<string, string>)[family.state] ?? family.state}${family.partial ? ' · 部分' : ''}`),
         this.el('span', 'cdp-sources-time', time),
         this.el('span', 'cdp-sources-source', family.attribution),
       );
-      const sampling = family.sampledRows === null ? '' : `Included source rows: ${family.sampledRows}; omitted by local bounds: ${family.omittedRows ?? 'unknown'}`;
-      const upstream = family.sampleBeforeCountryFilter ? 'The upstream sample was selected before country filtering' : '';
+      const sampling = family.sampledRows === null ? '' : `纳入来源行数：${family.sampledRows}；因本地边界省略：${family.omittedRows ?? '未知'}`;
+      const upstream = family.sampleBeforeCountryFilter ? '上游样本在国家过滤前选取' : '';
       const detail = [family.scope, family.observationWindow, sampling, upstream, family.reason].filter(Boolean).join('. ');
       if (detail) row.append(this.el('span', 'cdp-sources-detail', detail));
       box.append(row);
@@ -624,15 +632,15 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
   private buildImageryEvidence(family: import('../../shared/country-signal-observations').CountrySignalOutcome | undefined): HTMLElement | null {
     if (family?.state !== 'observed') return null;
     const block = this.el('div', 'cdp-imagery-evidence');
-    block.append(this.el('div', 'cdp-imagery-title', 'Satellite imagery'));
-    if (family.observations.length === 0) block.append(this.makeEmpty('No confirmed imagery statistics changes at this country\'s watched sites.'));
+    block.append(this.el('div', 'cdp-imagery-title', '卫星影像'));
+    if (family.observations.length === 0) block.append(this.makeEmpty('该国监测站点暂无经确认的影像统计变化。'));
     for (const row of family.observations) {
       const item = this.el('div', 'cdp-imagery-item');
       item.append(this.el('div', 'cdp-signal-desc', row.title));
-      if (row.eventAt) item.append(this.el('div', 'cdp-signal-time', `Confirmed ${row.eventAt.slice(0, 10)}`));
+      if (row.eventAt) item.append(this.el('div', 'cdp-signal-time', `确认于 ${row.eventAt.slice(0, 10)}`));
       block.append(item);
     }
-    block.append(this.el('p', 'cdp-economic-source', `${family.attribution}. Radar statistics changed at the site; this does not say what changed.`));
+    block.append(this.el('p', 'cdp-economic-source', `${family.attribution}。站点雷达统计发生变化，但这并不说明具体变化内容。`));
     return block;
   }
 
@@ -683,7 +691,6 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
   public updateNews(headlines: NewsItem[]): void {
     if (!this.newsBody) return;
     this.newsBody.replaceChildren();
-    this.currentHeadlines = [];
 
     const compare = (a: NewsItem, b: NewsItem) => {
       const sa = SEVERITY_ORDER[this.toThreatLevel(a.threat?.level)];
@@ -698,7 +705,6 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       .sort((a, b) => compare(a.item, b.item));
 
     this.currentHeadlineCount = deduped.length;
-    this.currentHeadlines = deduped.map(({ item }) => item);
 
     if (deduped.length === 0) {
       this.newsBody.append(this.makeEmpty(t('countryBrief.noNews')));
@@ -724,10 +730,10 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       const tier = declaredSourceTier(item.source);
       const sourceType = getSourceType(item.source);
       if (tier !== null) {
-        const tierBadge = this.badge(`T${tier} SRC`, `cdp-tier-badge tier-${tier}`);
+        const tierBadge = this.badge(`T${tier} 来源`, `cdp-tier-badge tier-${tier}`);
         tierBadge.setAttribute(
           'title',
-          `${getSourceTierBadgeTitle(sourceType)}. Source tier ${tier}; independent of article severity.`,
+          `来源等级 T${tier}，与文章严重程度无关。`,
         );
         top.append(tierBadge);
       }
@@ -736,7 +742,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       const levelKey = severity === 'info' ? 'low' : severity === 'medium' ? 'moderate' : severity;
       const severityLabel = t(`countryBrief.levels.${levelKey}`);
       const sevBadge = this.badge(severityLabel.toLocaleUpperCase(getCurrentLanguageTag()), `cdp-severity-badge sev-${severity}`);
-      sevBadge.setAttribute('title', 'Article severity: how serious the event is. Independent of source tier.');
+      sevBadge.setAttribute('title', '文章严重程度：事件本身的严重性，与来源等级无关。');
       top.append(sevBadge);
 
       const risk = getSourcePropagandaRisk(item.source);
@@ -780,7 +786,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
         this.newsBody.append(entry);
       }
     }
-    const more = this.el('button', 'cdp-inline-action cdp-summary-only', `Read all ${deduped.length} headlines ↗`);
+    const more = this.el('button', 'cdp-inline-action cdp-summary-only', `阅读全部 ${deduped.length} 条头条 ↗`);
     more.type = 'button';
     more.addEventListener('click', () => {
       this.presentation?.selectTopic('security');
@@ -906,10 +912,10 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     if (summary) {
       const stats = this.el('div', 'cdp-military-grid');
       stats.append(
-        this.metric(t('countryBrief.ownFlights'), summary.ownFlights === null ? 'Unavailable' : String(summary.ownFlights), 'cdp-chip-neutral'),
-        this.metric(t('countryBrief.foreignFlights'), summary.foreignFlights === null ? 'Unavailable' : String(summary.foreignFlights), (summary.foreignFlights ?? 0) > 0 ? 'cdp-chip-danger' : 'cdp-chip-neutral'),
-        this.metric(t('countryBrief.navalVessels'), summary.nearbyVessels === null ? 'Unavailable' : String(summary.nearbyVessels), 'cdp-chip-neutral'),
-        this.metric(t('countryBrief.foreignPresence'), summary.foreignPresence === null ? 'Unknown' : summary.foreignPresence ? t('countryBrief.detected') : t('countryBrief.notDetected'), summary.foreignPresence === null ? 'cdp-chip-neutral' : summary.foreignPresence ? 'cdp-chip-danger' : 'cdp-chip-success'),
+        this.metric(t('countryBrief.ownFlights'), summary.ownFlights === null ? '不可用' : String(summary.ownFlights), 'cdp-chip-neutral'),
+        this.metric(t('countryBrief.foreignFlights'), summary.foreignFlights === null ? '不可用' : String(summary.foreignFlights), (summary.foreignFlights ?? 0) > 0 ? 'cdp-chip-danger' : 'cdp-chip-neutral'),
+        this.metric(t('countryBrief.navalVessels'), summary.nearbyVessels === null ? '不可用' : String(summary.nearbyVessels), 'cdp-chip-neutral'),
+        this.metric(t('countryBrief.foreignPresence'), summary.foreignPresence === null ? '未知' : summary.foreignPresence ? t('countryBrief.detected') : t('countryBrief.notDetected'), summary.foreignPresence === null ? 'cdp-chip-neutral' : summary.foreignPresence ? 'cdp-chip-danger' : 'cdp-chip-success'),
       );
       this.militaryBody.append(stats);
       for (const note of summary.coverageNotes ?? []) this.militaryBody.append(this.el('p', 'cdp-economic-source', note));
@@ -932,48 +938,37 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       }
     }
 
-    if (!summary) this.militaryBody.append(this.makeEmpty('Live flight and vessel observations are unavailable in this view.'));
-    this.defenseIndustrialBody = this.el('div', 'cdp-defense-industrial-mount');
-    this.militaryBody.append(this.defenseIndustrialBody);
-    this.renderDefenseIndustrialBase();
+    if (!summary) this.militaryBody.append(this.makeEmpty('当前视图暂无实时航班和舰船观测数据。'));
+    if (this.canRequestPremium()) {
+      this.defenseIndustrialBody = this.el('div', 'cdp-defense-industrial-mount');
+      this.militaryBody.append(this.defenseIndustrialBody);
+      this.renderDefenseIndustrialBase();
+    } else {
+      this.defenseIndustrialBody = null;
+    }
   }
 
   private renderDefenseIndustrialBase(state: 'current' | 'loading' | 'locked' = 'current'): void {
     const body = this.defenseIndustrialBody;
     if (!body) return;
     body.replaceChildren();
+    if (!this.canRequestPremium()) return;
     if (state === 'loading') {
-      body.append(this.makeLoading('Loading defense industrial base...'));
+      body.append(this.makeLoading('正在加载国防工业基础…'));
       return;
     }
-    if (state === 'locked') {
-      body.append(this.makeProLocked(t('countryBrief.defenseIndustrialBase.proLocked')));
-      return;
-    }
+    if (state === 'locked') return;
     const failure = this.defenseIndustrialFailure;
-    if (failure?.state === 'locked') {
-      const notice = this.makeProLocked(failure.reason);
-      notice.dataset.briefState = 'locked';
-      body.append(notice);
-      return;
-    }
-    // Pro (#6438). The gate lives here rather than only at the fetch site
-    // because renderMilitaryActivity() also re-runs on updateMilitaryActivity,
-    // whose free-tier flight/base data stays free — without this the section
-    // would simply vanish for a free viewer instead of naming the paywall.
-    if (!this.canRequestPremium()) {
-      body.append(this.makeProLocked(t('countryBrief.defenseIndustrialBase.proLocked')));
-      return;
-    }
+    if (failure?.state === 'locked') return;
     if (!this.currentDefenseIndustrial?.available) {
-      body.append(this.makeEmpty(failure?.reason ?? 'Defense-industrial observations are unavailable.'));
+      body.append(this.makeEmpty('国防工业观测数据暂不可用。'));
       return;
     }
     body.append(renderDefenseIndustrialSection(
       this.currentDefenseIndustrial,
       (label, value, chipClass) => this.metric(label, value, chipClass),
     ));
-    if (failure) body.append(this.makeEmpty(`${failure.reason} Previously loaded observations remain visible.`));
+    if (failure) body.append(this.makeEmpty(`${failure.reason} 之前加载的观测数据仍会显示。`));
   }
 
   public updateInfrastructure(countryCode: string): void {
@@ -1111,11 +1106,11 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     grid.append(this.factItem(t('countryBrief.facts.currencies'), data.currencies.join(', ')));
 
     this.factsBody.append(grid);
-    this.factsBody.append(this.el('p', 'cdp-economic-source', 'Configured structured facts source: Wikidata.'));
+    this.factsBody.append(this.el('p', 'cdp-economic-source', '结构化概况来源：Wikidata。'));
     if (data.wikipediaSummary.trim()) {
-      this.factsBody.append(this.el('p', 'cdp-measure-note', 'Description: Wikipedia.'));
+      this.factsBody.append(this.el('p', 'cdp-measure-note', '简介来源：维基百科。'));
     }
-    this.factsBody.append(this.el('p', 'cdp-measure-note', 'Reference years are not supplied.'));
+    this.factsBody.append(this.el('p', 'cdp-measure-note', '未提供参考年份。'));
   }
 
   public updateHousingCycle(data: {
@@ -1126,32 +1121,32 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     if (!this.housingBody) return;
     this.housingBody.replaceChildren();
     if (!data || (!data.residential && !data.commercial && !data.dsr)) {
-      this.housingBody.append(this.makeEmpty('No BIS housing cycle data for this country'));
+      this.housingBody.append(this.makeEmpty('暂无该国的国际清算银行房地产周期数据。'));
       return;
     }
     const grid = this.el('div', 'cdp-housing-grid');
     const measures = [
-      { label: 'Residential property', value: data.residential?.indexValue, unit: 'Real price index', change: data.residential?.yoyChange, period: data.residential?.period, comparison: 'year over year' },
-      { label: 'Commercial property', value: data.commercial?.indexValue, unit: 'Real price index', change: data.commercial?.yoyChange, period: data.commercial?.period, comparison: 'year over year' },
-      { label: 'Household debt service', value: data.dsr?.dsrPct, unit: '% of income', change: data.dsr?.change, period: data.dsr?.period, comparison: 'quarter over quarter' },
+      { label: '住宅地产', value: data.residential?.indexValue, unit: '实际价格指数', change: data.residential?.yoyChange, period: data.residential?.period, comparison: '同比' },
+      { label: '商业地产', value: data.commercial?.indexValue, unit: '实际价格指数', change: data.commercial?.yoyChange, period: data.commercial?.period, comparison: '同比' },
+      { label: '家庭偿债率', value: data.dsr?.dsrPct, unit: '占收入比例', change: data.dsr?.change, period: data.dsr?.period, comparison: '环比' },
     ];
     for (const measure of measures) {
       const tile = this.el('div', 'cdp-housing-measure');
       const available = measure.value != null && Number.isFinite(measure.value);
       tile.append(this.el('h4', '', measure.label),
         this.el('div', 'cdp-metric-hero', available ? measure.value!.toFixed(1) : '—'),
-        this.el('div', 'cdp-measure-note', available ? measure.unit : 'Not available'));
+        this.el('div', 'cdp-measure-note', available ? measure.unit : '暂无数据'));
       const change = measure.change;
       if (change != null && Number.isFinite(change)) {
-        const direction = change > 0 ? '↑ Rising' : change < 0 ? '↓ Falling' : '→ Unchanged';
+        const direction = change > 0 ? '↑ 上升' : change < 0 ? '↓ 下降' : '→ 持平';
         tile.append(this.el('div', 'cdp-measure-change', `${this.formatPctTrend(change)} · ${direction}`),
           this.el('div', 'cdp-measure-note', measure.comparison));
       }
-      tile.append(this.el('div', 'cdp-economic-source', `BIS · ${measure.period || 'Period not available'}`));
+      tile.append(this.el('div', 'cdp-economic-source', `BIS · ${measure.period || '未提供周期'}`));
       grid.append(tile);
     }
     this.housingBody.append(grid);
-    this.housingBody.append(this.el('p', 'cdp-measure-note', 'Real prices are adjusted for inflation. Debt service measures household payments relative to income.'));
+    this.housingBody.append(this.el('p', 'cdp-measure-note', '实际价格已根据通胀调整。偿债率衡量家庭还款占收入的比例。'));
   }
 
   public updateNationalDebt(entry: { debtToGdp: number; debtUsd: number; annualGrowth: number; source: string } | null): void {
@@ -1192,25 +1187,32 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     if (!this.no2ActivityBody) return;
     this.no2ActivityBody.replaceChildren();
     if (!region) {
-      this.no2ActivityBody.append(this.makeEmpty('No NO2 activity region is registered for this country.'));
+      this.no2ActivityBody.append(this.makeEmpty('尚未为该国家登记 NO2 活动区域。'));
       return;
     }
     const line = this.el('p', `cdp-no2-activity cdp-no2-activity-${region.state}`);
     line.dataset.no2State = region.state;
+    const stateLabels: Record<string, string> = {
+      strengthening: '活动增强', weakening: '活动减弱', unchanged: '基本持平', pending: '基线待定', excluded: '无读数',
+    };
+    const exclusionLabels: Record<string, string> = {
+      request_failed: '数据源请求失败', baseline_backfill_pending: '基线回填待定',
+      insufficient_valid_days: '有效观测日不足', insufficient_baseline_years: '基线年份不足',
+    };
     if (region.state === 'pending') {
-      line.textContent = 'Baseline pending: prior-year windows are still being fetched, so there is no reading yet.';
+      line.textContent = '基线待定：正在获取往年同期窗口，暂无读数。';
     } else if (region.state === 'excluded') {
-      line.textContent = `No reading this window: ${region.exclusion ? NO2_ACTIVITY_EXCLUSION_LABELS[region.exclusion] : NO2_ACTIVITY_STATE_LABELS.excluded}.`;
+      line.textContent = `本窗口无读数：${region.exclusion ? (exclusionLabels[region.exclusion] ?? NO2_ACTIVITY_EXCLUSION_LABELS[region.exclusion]) : stateLabels.excluded}。`;
     } else {
-      const strong = this.el('strong', '', `${NO2_ACTIVITY_STATE_LABELS[region.state]} ${formatNo2Change(region.changePercent)}`);
+      const strong = this.el('strong', '', `${stateLabels[region.state] ?? NO2_ACTIVITY_STATE_LABELS[region.state]} ${formatNo2Change(region.changePercent)}`);
       strong.style.color = `rgb(${NO2_ACTIVITY_COLORS[region.state].join(', ')})`;
-      line.append(strong, ` vs the same window in ${region.baselineYears.join(', ')}`);
+      line.append(strong, `（对比 ${region.baselineYears.join(', ')} 年同期窗口）`);
     }
     this.no2ActivityBody.append(
       line,
-      this.el('p', 'cdp-measure-note', `${region.windowStart} to ${region.windowEnd}, ${region.validDays} valid days`),
+      this.el('p', 'cdp-measure-note', `${region.windowStart} 至 ${region.windowEnd}，共 ${region.validDays} 个有效观测日`),
     );
-    if (stale) this.no2ActivityBody.append(this.el('p', 'cdp-measure-note cdp-no2-stale', 'Stale: the dataset is older than its 72-hour refresh budget, so this reading may be out of date.'));
+    if (stale) this.no2ActivityBody.append(this.el('p', 'cdp-measure-note cdp-no2-stale', '数据已过期：该数据集超过 72 小时刷新周期，读数可能不是最新。'));
     if (attribution) this.no2ActivityBody.append(this.el('p', 'cdp-economic-source', attribution));
   }
 
@@ -1620,9 +1622,9 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     this.energyBody.replaceChildren();
 
     const sourceNotes: HTMLElement[] = [];
-    if (!data.jodiOilAvailable) sourceNotes.push(this.el('p', 'cdp-economic-source', 'JODI oil data not supplied in this profile.'));
-    if (!data.jodiGasAvailable) sourceNotes.push(this.el('p', 'cdp-economic-source', 'JODI gas data not supplied in this profile.'));
-    if (!data.ieaStocksAvailable) sourceNotes.push(this.el('p', 'cdp-economic-source', 'IEA oil stocks data not supplied in this profile.'));
+    if (!data.jodiOilAvailable) sourceNotes.push(this.el('p', 'cdp-economic-source', '此概况未提供 JODI 石油数据。'));
+    if (!data.jodiGasAvailable) sourceNotes.push(this.el('p', 'cdp-economic-source', '此概况未提供 JODI 天然气数据。'));
+    if (!data.ieaStocksAvailable) sourceNotes.push(this.el('p', 'cdp-economic-source', '此概况未提供 IEA 石油库存数据。'));
 
     // Feeds the server could not find for this country come back 'unavailable'; errors still render a note.
     const regionalFeeds = (data.regionalEnergyFeeds ?? []).filter(feed => feed.status !== 'unavailable');
@@ -1632,28 +1634,28 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       || regionalFeeds.length > 0;
 
     if (!hasAny) {
-      this.energyBody.append(this.makeEmpty('Energy data unavailable for this country.'), ...sourceNotes);
+      this.energyBody.append(this.makeEmpty('暂无该国的能源数据。'), ...sourceNotes);
       this.renderAtlasExposure();
       return;
     }
 
     if (data.mixAvailable) {
       const segments: Array<{ label: string; color: string; value: number }> = [
-        { label: 'Coal', color: '#6b6b6b', value: data.coalShare },
-        { label: 'Oil', color: '#8B4513', value: data.oilShare },
-        { label: 'Gas', color: '#D2691E', value: data.gasShare },
-        { label: 'Nuclear', color: '#6A0DAD', value: data.nuclearShare },
-        { label: 'Hydro', color: '#1E90FF', value: data.hydroShare },
-        { label: 'Wind', color: '#87CEEB', value: data.windShare },
-        { label: 'Solar', color: '#FFD700', value: data.solarShare },
-        { label: 'Other renew', color: '#32CD32', value: Math.max(0, data.renewShare - data.windShare - data.solarShare - data.hydroShare) },
+        { label: '煤炭', color: '#6b6b6b', value: data.coalShare },
+        { label: '石油', color: '#8B4513', value: data.oilShare },
+        { label: '天然气', color: '#D2691E', value: data.gasShare },
+        { label: '核能', color: '#6A0DAD', value: data.nuclearShare },
+        { label: '水电', color: '#1E90FF', value: data.hydroShare },
+        { label: '风电', color: '#87CEEB', value: data.windShare },
+        { label: '太阳能', color: '#FFD700', value: data.solarShare },
+        { label: '其他可再生', color: '#32CD32', value: Math.max(0, data.renewShare - data.windShare - data.solarShare - data.hydroShare) },
       ];
 
       const total = segments.reduce((s, seg) => s + seg.value, 0);
       const norm = total > 0 ? total : 1;
 
       const wrap = this.el('div', 'cdp-energy-donut-wrap');
-      wrap.append(this.buildDonutSvg(segments, norm, 'Electricity\nMix'));
+      wrap.append(this.buildDonutSvg(segments, norm, '电力\n结构'));
       const legend = this.el('div', 'cdp-energy-legend');
       for (const seg of segments) {
         const pct = (seg.value / norm) * 100;
@@ -1672,17 +1674,17 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       // (the proto zero-value stands in for null). Rendering "Data: 0 (OWID)"
       // reads as a real vintage, so label it unknown instead.
       const src = this.el('div', 'cdp-economic-source', data.mixYear > 0
-        ? `Data: ${data.mixYear} (OWID)`
-        : 'Data: year unavailable (OWID)');
+        ? `数据年份：${data.mixYear}（OWID）`
+        : '数据年份：不可用（OWID）');
       this.energyBody.append(src);
     }
 
     if (data.mixAvailable || data.importShareAvailable) {
       const importPct = data.importShare;
       let color = '#6b7280';
-      let labelText = 'Unavailable';
+      let labelText = '不可用';
       if (data.importShareAvailable) {
-        labelText = importPct < 0 ? 'Net exporter' : `${Math.round(importPct)}%`;
+        labelText = importPct < 0 ? '净出口国' : `${Math.round(importPct)}%`;
         if (importPct > 60) color = '#ef4444';
         else if (importPct >= 30) color = '#f59e0b';
         else if (importPct > 0) color = '#22c55e';
@@ -1692,7 +1694,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       if (data.importShareAvailable) {
         row.title = `${data.importShareSource}, ${data.importShareYear}`;
       }
-      const label = this.el('span', 'cdp-economic-source', 'Import dependency:');
+      const label = this.el('span', 'cdp-economic-source', '进口依赖度：');
       const badge = this.el('span', '');
       badge.style.cssText = `background:${color};color:#fff;padding:1px 6px;border-radius:3px;font-size:calc(11px * var(--wm-panel-effective-scale, 1))`;
       badge.textContent = labelText;
@@ -1703,14 +1705,14 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     if (data.jodiOilAvailable) {
       const section = this.el('div', '');
       section.style.cssText = 'margin-top:10px';
-      section.append(this.el('div', 'cdp-subtitle', `Oil Product Supply (${data.jodiOilDataMonth})`));
+      section.append(this.el('div', 'cdp-subtitle', `石油产品供应（${data.jodiOilDataMonth}）`));
 
       const table = this.el('table', '');
       table.style.cssText = 'width:100%;font-size:calc(11px * var(--wm-panel-effective-scale, 1));border-collapse:collapse';
 
       const thead = this.el('thead', '');
       const hr = this.el('tr', '');
-      for (const h of ['Product', 'Demand', 'Imports']) {
+      for (const h of ['产品', '需求', '进口']) {
         const th = this.el('th', '');
         th.textContent = h;
         th.style.cssText = 'text-align:left;color:#aaa;padding:2px 4px';
@@ -1722,13 +1724,13 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       const tbody = this.el('tbody', '');
       const observed = new Set(data.jodiOilObservedMeasurements ?? []);
       const formatKbdValue = (value: number): string =>
-        value === 0 ? '0 kbd' : `${Number(value.toFixed(1)).toLocaleString(getLocale())} kbd`;
+        value === 0 ? '0 千桶/日' : `${Number(value.toFixed(1)).toLocaleString(getLocale())} 千桶/日`;
       const fmtKbd = (value: number, path: string) => value > 0 || (value === 0 && observed.has(path)) ? formatKbdValue(value) : '\u2014';
       const rows: Array<{ label: string; key: string; demand: number; imports: number }> = [
-        { label: 'Gasoline', key: 'gasoline', demand: data.gasolineDemandKbd, imports: data.gasolineImportsKbd },
-        { label: 'Diesel', key: 'diesel', demand: data.dieselDemandKbd, imports: data.dieselImportsKbd },
-        { label: 'Jet fuel', key: 'jet', demand: data.jetDemandKbd, imports: data.jetImportsKbd },
-        { label: 'Liquefied petroleum gas', key: 'lpg', demand: data.lpgDemandKbd, imports: data.lpgImportsKbd },
+        { label: '汽油', key: 'gasoline', demand: data.gasolineDemandKbd, imports: data.gasolineImportsKbd },
+        { label: '柴油', key: 'diesel', demand: data.dieselDemandKbd, imports: data.dieselImportsKbd },
+        { label: '航空煤油', key: 'jet', demand: data.jetDemandKbd, imports: data.jetImportsKbd },
+        { label: '液化石油气', key: 'lpg', demand: data.lpgDemandKbd, imports: data.lpgImportsKbd },
       ];
       for (const r of rows) {
         const tr = this.el('tr', '');
@@ -1742,7 +1744,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       }
       if (data.crudeImportsKbd > 0 || (data.crudeImportsKbd === 0 && observed.has('crude.importsKbd'))) {
         const tr = this.el('tr', '');
-        for (const val of ['Crude', '\u2014', formatKbdValue(data.crudeImportsKbd)]) {
+        for (const val of ['原油', '\u2014', formatKbdValue(data.crudeImportsKbd)]) {
           const td = this.el('td', '');
           td.textContent = val;
           td.style.cssText = 'padding:2px 4px';
@@ -1752,7 +1754,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       }
       table.append(tbody);
       section.append(table);
-      section.append(this.el('div', 'cdp-economic-source', 'Source: JODI'));
+      section.append(this.el('div', 'cdp-economic-source', '来源：JODI'));
       this.energyBody.append(section);
     }
 
@@ -1765,10 +1767,10 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       const gasObserved = new Set(data.jodiGasObservedMeasurements ?? []);
       const rawBcmMonth = data.gasTotalDemandTj / 36000;
       const gasDemandText = data.gasTotalDemandTj > 0
-        ? `${rawBcmMonth >= 1 ? Math.round(rawBcmMonth) : rawBcmMonth.toFixed(1)} BCM/mo`
+        ? `${rawBcmMonth >= 1 ? Math.round(rawBcmMonth) : rawBcmMonth.toFixed(1)} 十亿立方米/月`
         : gasObserved.has('totalDemandTj')
-          ? '0 BCM/mo'
-          : 'n/a';
+          ? '0 十亿立方米/月'
+          : '暂无数据';
       const lngShare = data.gasLngShare;
       const pipeShare = Math.max(0, 100 - lngShare);
       const lngColor = lngShare > 80 ? '#ef4444' : lngShare >= 40 ? '#f59e0b' : '#22c55e';
@@ -1779,13 +1781,13 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       row.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:calc(12px * var(--wm-panel-effective-scale, 1))';
 
       const gasMonth = data.jodiGasDataMonth ? ` (${data.jodiGasDataMonth})` : '';
-      const gasLabel = this.el('span', '', `Gas demand${gasMonth}: ${gasDemandText}`);
+      const gasLabel = this.el('span', '', `天然气需求${gasMonth}：${gasDemandText}`);
       const lngBadge = this.el('span', '');
       lngBadge.style.cssText = `background:${lngColor};color:#fff;padding:1px 5px;border-radius:3px;font-size:calc(11px * var(--wm-panel-effective-scale, 1))`;
-      lngBadge.textContent = `Liquefied natural gas ${lngShare.toFixed(0)}%`;
+      lngBadge.textContent = `液化天然气 ${lngShare.toFixed(0)}%`;
       const pipeBadge = this.el('span', '');
       pipeBadge.style.cssText = 'background:#6b7280;color:#fff;padding:1px 5px;border-radius:3px;font-size:calc(11px * var(--wm-panel-effective-scale, 1))';
-      pipeBadge.textContent = `Pipeline ${pipeShare.toFixed(0)}%`;
+      pipeBadge.textContent = `管道 ${pipeShare.toFixed(0)}%`;
 
       row.append(gasLabel, lngBadge, pipeBadge);
       section.append(row);
@@ -1799,18 +1801,18 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       if (data.ieaNetExporter) {
         const msg = this.el('div', '');
         msg.style.cssText = 'color:#22c55e;font-size:calc(12px * var(--wm-panel-effective-scale, 1))';
-        msg.textContent = 'IEA oil stocks: Net Exporter';
+        msg.textContent = 'IEA 石油库存：净出口国';
         section.append(msg);
       } else {
         const coverLabel = this.el('div', '');
         coverLabel.style.cssText = 'font-size:calc(12px * var(--wm-panel-effective-scale, 1));margin-bottom:4px;display:flex;align-items:center;gap:6px';
-        const txt = this.el('span', '', `IEA Oil Stocks: ${data.ieaDaysOfCover} days of cover`);
+        const txt = this.el('span', '', `IEA 石油库存：可覆盖 ${data.ieaDaysOfCover} 天`);
         coverLabel.append(txt);
 
         if (data.ieaBelowObligation) {
           const warn = this.el('span', '');
           warn.style.cssText = 'background:#ef4444;color:#fff;padding:1px 5px;border-radius:3px;font-size:calc(11px * var(--wm-panel-effective-scale, 1))';
-          warn.textContent = 'Below 90-day obligation';
+          warn.textContent = '低于 90 天义务储备';
           coverLabel.append(warn);
         }
         section.append(coverLabel);
@@ -1826,7 +1828,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
         section.append(barOuter);
       }
       if (data.ieaStocksDataMonth) {
-        section.append(this.el('div', 'cdp-economic-source', `Source: IEA · ${data.ieaStocksDataMonth}`));
+        section.append(this.el('div', 'cdp-economic-source', `来源：IEA · ${data.ieaStocksDataMonth}`));
       }
       this.energyBody.append(section);
     }
@@ -1839,7 +1841,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       const badge = this.el('span', '');
       badge.style.cssText = 'background:#3b82f6;color:#fff;padding:1px 6px;border-radius:3px;font-size:calc(11px * var(--wm-panel-effective-scale, 1))';
       const capText = data.sprCapacityMb > 0 ? ` (${data.sprCapacityMb}Mb)` : '';
-      badge.textContent = `Strategic Reserve: ${data.sprOperator || 'Government SPR'}${capText}`;
+      badge.textContent = `战略储备：${data.sprOperator || '政府战略石油储备'}${capText}`;
       row.append(badge);
       section.append(row);
       this.energyBody.append(section);
@@ -1848,13 +1850,13 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       section.style.cssText = 'margin-top:10px';
       const muted = this.el('div', '');
       muted.style.cssText = 'color:#6b7280;font-size:calc(11px * var(--wm-panel-effective-scale, 1))';
-      muted.textContent = 'Spare capacity producer (no formal SPR)';
+      muted.textContent = '闲置产能生产国（无正式战略石油储备）';
       section.append(muted);
       this.energyBody.append(section);
     } else if (data.sprAvailable && data.sprRegime === 'none') {
       const note = this.el('div', 'cdp-economic-source');
       note.style.cssText += ';color:#ef4444;opacity:0.7';
-      note.textContent = 'No known strategic petroleum reserve program';
+      note.textContent = '未发现已知的战略石油储备计划';
       this.energyBody.append(note);
     }
 
@@ -1862,22 +1864,22 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     if (hasLiveSignals) {
       const section = this.el('div', '');
       section.style.cssText = 'margin-top:10px';
-      section.append(this.el('div', 'cdp-subtitle', 'Live Signals'));
+      section.append(this.el('div', 'cdp-subtitle', '实时信号'));
 
       if (data.gasStorageAvailable) {
         const row = this.el('div', '');
         row.style.cssText = 'font-size:calc(12px * var(--wm-panel-effective-scale, 1));margin-bottom:4px';
         const deltaSign = data.gasStorageChange1d >= 0 ? '+' : '';
         // Trend 'unknown' means no consecutive gas day to diff; the RPC sends that change as 0.
-        const delta = data.gasStorageTrend === 'unknown' ? '' : `${deltaSign}${data.gasStorageChange1d.toFixed(1)} pp today, `;
-        row.textContent = `EU Gas Storage: ${data.gasStorageFillPct.toFixed(1)}% (${delta}${data.gasStorageTrend}) as of ${data.gasStorageDate}`;
+        const delta = data.gasStorageTrend === 'unknown' ? '' : `${deltaSign}${data.gasStorageChange1d.toFixed(1)} 个百分点/日，`;
+        row.textContent = `欧盟天然气库存：${data.gasStorageFillPct.toFixed(1)}%（${delta}${data.gasStorageTrend}），截至 ${data.gasStorageDate}`;
         section.append(row);
       }
 
       if (data.electricityAvailable) {
         const row = this.el('div', '');
         row.style.cssText = 'font-size:calc(12px * var(--wm-panel-effective-scale, 1))';
-        row.textContent = `Electricity: \u20AC${data.electricityPriceMwh.toFixed(1)}/MWh as of ${data.electricityDate}`;
+        row.textContent = `电价：${data.electricityPriceMwh.toFixed(1)} 欧元/兆瓦时，截至 ${data.electricityDate}`;
         section.append(row);
       }
       this.energyBody.append(section);
@@ -1886,19 +1888,19 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     if (data.emberAvailable) {
       const section = this.el('div', '');
       section.style.cssText = 'margin-top:10px';
-      const monthLabel = data.emberDataMonth.trim() ? data.emberDataMonth : 'observation month not supplied';
-      section.append(this.el('div', 'cdp-subtitle', `Monthly Generation Mix (${monthLabel})`));
+      const monthLabel = data.emberDataMonth.trim() ? data.emberDataMonth : '未提供观测月份';
+      section.append(this.el('div', 'cdp-subtitle', `月度发电结构（${monthLabel}）`));
 
       const segments: Array<{ label: string; color: string; value: number }> = [
-        { label: 'Fossil', color: '#8B4513', value: data.emberFossilShare },
-        { label: 'Renewable', color: '#22c55e', value: data.emberRenewShare },
-        { label: 'Nuclear', color: '#6A0DAD', value: data.emberNuclearShare },
+        { label: '化石能源', color: '#8B4513', value: data.emberFossilShare },
+        { label: '可再生能源', color: '#22c55e', value: data.emberRenewShare },
+        { label: '核能', color: '#6A0DAD', value: data.emberNuclearShare },
       ];
       const total = segments.reduce((acc, seg) => acc + seg.value, 0);
       const norm = total > 0 ? total : 1;
 
       const wrap = this.el('div', 'cdp-energy-donut-wrap');
-      wrap.append(this.buildDonutSvg(segments, norm, 'Monthly\nMix'));
+      wrap.append(this.buildDonutSvg(segments, norm, '月度\n结构'));
       const legend = this.el('div', 'cdp-energy-legend');
       for (const seg of segments) {
         const pct = (seg.value / norm) * 100;
@@ -1930,29 +1932,26 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
           else gasR -= overshoot;
         }
         const otherR = fossilR - coalR - gasR;
-        if (coalR > 0) parts.push(`Coal ${coalR}%`);
-        if (gasR > 0) parts.push(`Gas ${gasR}%`);
-        if (otherR > 0) parts.push(`Other ${otherR}%`);
-        breakdown.textContent = `Fossil breakdown: ${parts.join(', ')}`;
+        if (coalR > 0) parts.push(`煤炭 ${coalR}%`);
+        if (gasR > 0) parts.push(`天然气 ${gasR}%`);
+        if (otherR > 0) parts.push(`其他 ${otherR}%`);
+        breakdown.textContent = `化石能源细分：${parts.join('，')}`;
         section.append(breakdown);
       }
 
       if (data.emberDemandTwh > 0) {
         const demand = this.el('div', '');
         demand.style.cssText = 'font-size:calc(11px * var(--wm-panel-effective-scale, 1));color:#aaa;margin-top:2px';
-        demand.textContent = `Total demand: ${data.emberDemandTwh.toFixed(1)} TWh`;
+        demand.textContent = `总需求：${data.emberDemandTwh.toFixed(1)} 太瓦时`;
         section.append(demand);
       }
 
-      section.append(this.el('div', 'cdp-economic-source', 'Source: Ember Climate (monthly)'));
+      section.append(this.el('div', 'cdp-economic-source', '来源：Ember Climate（月度）'));
       this.energyBody!.append(section);
     }
 
     if (regionalFeeds.length) this.energyBody.append(this.renderRegionalEnergyFeeds(regionalFeeds));
 
-    if (data.jodiOilAvailable || data.jodiGasAvailable) {
-      this.energyBody.append(this.renderShockScenarioWidget());
-    }
 
     this.energyBody.append(...sourceNotes);
     this.renderAtlasExposure();
@@ -1960,14 +1959,14 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
 
   private renderRegionalEnergyFeeds(feeds: RegionalEnergyFeed[]): HTMLElement {
     const section = this.el('div', 'cdp-regional-energy');
-    section.append(this.el('div', 'cdp-subtitle', 'National energy data'));
+    section.append(this.el('div', 'cdp-subtitle', '国家能源数据'));
     for (const feed of feeds) {
       const rows = regionalSeriesRows(feed);
       const details = this.el('details', 'cdp-regional-energy-feed');
       details.open = rows.length > 0 && rows.length <= 10;
       const summary = this.el('summary');
       summary.append(this.el('span', 'cdp-regional-energy-name', regionalFeedTitle(feed)));
-      const facts = [regionalLatestPeriod(feed), rows.length ? `${rows.length} series` : ''].filter(Boolean);
+      const facts = [regionalLatestPeriod(feed), rows.length ? `${rows.length} 个序列` : ''].filter(Boolean);
       if (facts.length) summary.append(this.el('span', 'cdp-regional-energy-meta', facts.join(' · ')));
       const note = regionalFeedStatusNote(feed.status);
       if (note) summary.append(this.el('span', 'cdp-regional-energy-note', note));
@@ -1978,19 +1977,19 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
         // The summary already names the latest date; repeat it per row only when rows differ or lag.
         const showDate = rows.some(row => row.stale) || new Set(rows.map(row => row.period)).size > 1;
         const headRow = this.el('tr');
-        for (const heading of ['Series', 'Latest', 'Change', ...(showDate ? ['Date'] : [])]) headRow.append(this.el('th', '', heading));
+        for (const heading of ['序列', '最新值', '变化', ...(showDate ? ['日期'] : [])]) headRow.append(this.el('th', '', heading));
         const thead = this.el('thead');
         thead.append(headRow);
         const tbody = this.el('tbody');
         for (const row of rows) {
           const tr = this.el('tr', row.stale ? 'cdp-regional-energy-stale' : '');
-          if (row.stale) tr.title = 'Not updated recently';
+          if (row.stale) tr.title = '近期未更新';
           const label = this.el('td', '', row.label);
           if (row.detail) label.append(this.el('div', 'cdp-regional-energy-detail', row.detail));
           const change = this.el('td', 'cdp-regional-energy-change', row.change);
           if (row.changeTitle) change.title = row.changeTitle;
           tr.append(label, this.el('td', 'cdp-regional-energy-value', row.latest), change);
-          if (showDate) tr.append(this.el('td', '', row.stale ? `${row.period} · not recent` : row.period));
+          if (showDate) tr.append(this.el('td', '', row.stale ? `${row.period} · 非近期` : row.period));
           tbody.append(tr);
         }
         table.append(thead, tbody);
@@ -1999,7 +1998,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
         details.append(scroll);
       }
 
-      const source = this.el('div', 'cdp-economic-source', 'Source: ');
+      const source = this.el('div', 'cdp-economic-source', '来源：');
       const link = this.el('a', '', regionalFeedTitle(feed));
       link.href = feed.sourceUrl;
       link.target = '_blank';
@@ -2190,7 +2189,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     if (signal.aborted || this.signal !== signal || this.currentCode !== code || this.outputClose) { detailPanel.destroy(); return; }
     const output = this.el('div', 'cdp-atlas-output');
     output.dataset.countryAtlasDetail = type;
-    const back = this.el('button', 'cdp-action-btn', 'Back to country');
+    const back = this.el('button', 'cdp-action-btn', '返回国家简报');
     back.addEventListener('click', () => this.outputClose?.());
     output.addEventListener('click', event => {
       if (!(event.target instanceof Element) || !event.target.closest('.pp-drawer-close, .sf-drawer-close, .fs-drawer-close, .panel-close-btn')) return;
@@ -2753,7 +2752,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     if (!this.maritimeBody) return;
 
     if (!data.available || data.ports.length === 0) {
-      this.maritimeBody.replaceChildren(this.makeEmpty('No maritime activity data available for this country.'));
+      this.maritimeBody.replaceChildren(this.makeEmpty('暂无该国的海运活动数据。'));
       return;
     }
 
@@ -2761,13 +2760,13 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
 
     if (data.stale) {
       this.maritimeBody.append(this.el('p', 'cdp-measure-note cdp-maritime-stale',
-        'Out of date: IMF PortWatch has not updated this country for over a week. These are the latest figures available.'));
+        '数据滞后：IMF PortWatch 已超过一周未更新该国数据，以下为最新可用数值。'));
     }
 
     const table = this.el('table', 'cdp-maritime-table');
     const thead = this.el('thead');
     const headerRow = this.el('tr');
-    for (const col of ['Port', 'Tanker Calls (30d)', 'Trend', 'Import cargo (tonnes)', 'Export cargo (tonnes)']) {
+    for (const col of ['港口', '油轮停靠（30天）', '趋势', '进口货物（吨）', '出口货物（吨）']) {
       const th = this.el('th', '', col);
       headerRow.append(th);
     }
@@ -2793,7 +2792,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
         if (pct > 0) trendCell.classList.add('cdp-trend-up');
         else if (pct < 0) trendCell.classList.add('cdp-trend-down');
       } else {
-        trendCell.textContent = 'n/a';
+        trendCell.textContent = '无数据';
       }
       tr.append(trendCell);
 
@@ -2820,12 +2819,12 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       if (Number.isNaN(parsed.getTime())) return datePart;
       return parsed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
     };
-    const footerParts = ['Source: IMF PortWatch'];
+    const footerParts = ['来源：IMF PortWatch'];
     if (data.dataAsOf) {
-      footerParts.push(`30 days to ${formatIsoDateShort(data.dataAsOf)}`);
+      footerParts.push(`截至 ${formatIsoDateShort(data.dataAsOf)} 的 30 天`);
     }
     if (data.fetchedAt) {
-      footerParts.push(`fetched ${formatIsoDateShort(data.fetchedAt)}`);
+      footerParts.push(`获取于 ${formatIsoDateShort(data.fetchedAt)}`);
     }
     this.maritimeBody.append(this.el('div', 'cdp-section-source', footerParts.join(' \u00B7 ')));
   }
@@ -3477,11 +3476,10 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
   }
 
   public updateScore(score: CountryScore | null, _signals: CountrySignalCounts | null): void {
-    this.currentScore = score;
     if (_signals) {
       this.currentSignals = _signals;
       this.signalsBody?.querySelector('.cdp-signal-chips')?.replaceWith(this.buildSignalChipsElement(_signals));
-      if (!this.currentSignalDetails) this.signalBreakdownBody?.replaceChildren(this.makeEmpty('Qualified country observations are loading.'));
+      if (!this.currentSignalDetails) this.signalBreakdownBody?.replaceChildren(this.makeEmpty('正在加载经过验证的国家观测数据。'));
     }
     if (!this.scoreCard) return;
     // Partial DOM update: score number, level color, trend, component bars only
@@ -3491,17 +3489,17 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     }
     if (top) {
       const updatedEl = top.querySelector('.cdp-updated');
-      if (updatedEl) updatedEl.textContent = `Updated ${score?.lastUpdated ? this.shortDate(score.lastUpdated) : '—'}`;
+      if (updatedEl) updatedEl.textContent = `更新于 ${score?.lastUpdated ? this.shortDate(score.lastUpdated) : '—'}`;
     }
     if (score) {
       const band = ciiBandForLevel(score.level);
       const scoreRow = this.el('div', 'cdp-score-row');
       const value = this.el('div', `cdp-score-value cii-${band}`, `${score.score}/100`);
-      const trend = this.el('div', `cdp-trend cii-${band}`, `${score.level} · ${this.trendArrow(score.trend)} ${score.trend}`);
+      const trend = this.el('div', `cdp-trend cii-${band}`, `${localizedLevel(score.level)} · ${this.trendArrow(score.trend)} ${localizedTrend(score.trend)}`);
       scoreRow.append(value, trend);
       this.scoreCard.append(scoreRow);
       this.scoreCard.append(this.renderComponentBars(score.components));
-      this.scoreCard.append(this.el('p', 'cdp-measure-note', 'Higher means more instability.'));
+      this.scoreCard.append(this.el('p', 'cdp-measure-note', '数值越高表示越不稳定。'));
     } else {
       this.scoreCard.append(this.makeEmpty(t('countryBrief.ciiUnavailable')));
     }
@@ -3514,7 +3512,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       this.imageryContext.replaceChildren();
       return;
     }
-    const link = this.el('a', '', 'Methodology');
+    const link = this.el('a', '', '方法论');
     link.setAttribute('href', IMAGERY_CONTEXT_METHODOLOGY_HREF);
     link.setAttribute('target', '_blank');
     link.setAttribute('rel', 'noopener noreferrer');
@@ -3535,22 +3533,22 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       ? delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'
       : 'flat';
 
-    const base = this.economicIndicators.filter((item) => item.label !== 'Stock Index' && item.label !== 'Weekly Momentum');
+    const base = this.economicIndicators.filter((item) => item.label !== '股票指数' && item.label !== '周涨跌幅');
     const weeklyValue = data.weekChangePercent.trim();
     if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(weeklyValue) && Number.isFinite(delta)) {
       const magnitude = weeklyValue.replace(/^[+-]/, '');
       const negative = weeklyValue.startsWith('-') && /[1-9]/.test(magnitude.split(/[eE]/)[0] ?? '');
       base.unshift({
-        label: 'Weekly Momentum',
+        label: '周涨跌幅',
         value: `${negative ? '-' : '+'}${magnitude}%`,
         trend,
       });
     }
     base.unshift({
-      label: 'Stock Index',
+      label: '股票指数',
       value: `${data.indexName}: ${data.price} ${data.currency}`,
       trend,
-      source: 'Market Service',
+      source: '市场服务',
     });
     this.economicIndicators = base.slice(0, 6);
     this.renderEconomicIndicators();
@@ -3572,27 +3570,27 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
 
       const link = sanitizeUrl((market.source === 'kalshi' ? market.displayUrl ?? market.url : market.url) || '');
       if (link) {
-        const anchor = this.el('a', 'cdp-market-link', 'Open');
+        const anchor = this.el('a', 'cdp-market-link', '打开');
         anchor.setAttribute('href', link);
         anchor.setAttribute('target', '_blank');
         anchor.setAttribute('rel', 'noopener');
         top.append(anchor);
       }
 
-      const prob = this.el('div', 'cdp-market-prob', `Probability: ${Math.round(market.yesPrice)}%`);
+      const prob = this.el('div', 'cdp-market-prob', `概率：${Math.round(market.yesPrice)}%`);
       const source = market.source === 'kalshi' ? 'Kalshi' : 'Polymarket';
       const meta = this.el('div', 'cdp-market-meta');
       const sourceBadge = this.el('span', 'prediction-source', source);
       sourceBadge.dataset.source = market.source === 'kalshi' ? 'kalshi' : 'polymarket';
-      meta.append(sourceBadge, document.createTextNode(market.endDate ? ` Ends ${this.shortDate(market.endDate)}` : ' Active'));
-      const identity = this.el('div', 'cdp-market-contract', `Contract: ${market.id || 'Unknown'}`);
+      meta.append(sourceBadge, document.createTextNode(market.endDate ? ` 结束于 ${this.shortDate(market.endDate)}` : ' 进行中'));
+      const identity = this.el('div', 'cdp-market-contract', `合约：${market.id || '未知'}`);
       identity.style.overflowWrap = 'anywhere';
       meta.append(identity);
       item.append(top, prob, meta);
 
       const expanded = this.el('div', 'cdp-expanded-only');
       if (market.volume != null) {
-        expanded.append(this.el('div', 'cdp-market-volume', `Volume: $${market.volume.toLocaleString(getLocale())}`));
+        expanded.append(this.el('div', 'cdp-market-volume', `成交量：$${market.volume.toLocaleString(getLocale())}`));
       }
       const yesPercent = Math.round(market.yesPrice);
       const noPercent = 100 - yesPercent;
@@ -3609,47 +3607,21 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     }
     const fetchedAt = metadata?.fetchedAt;
     const snapshot = typeof fetchedAt === 'number' && Number.isFinite(fetchedAt) && fetchedAt > 0 ? new Date(fetchedAt) : null;
-    const snapshotText = snapshot && Number.isFinite(snapshot.getTime()) ? `Market data snapshot: ${snapshot.toISOString()}. This time applies to the list.` : 'Snapshot time unavailable.';
-    this.marketsBody.append(this.el('div', 'cdp-section-source cdp-economic-source', `${snapshotText} Quote times are not supplied.`));
+    const snapshotText = snapshot && Number.isFinite(snapshot.getTime()) ? `市场数据快照：${snapshot.toISOString()}（该时间适用于整个列表）。` : '快照时间不可用。';
+    this.marketsBody.append(this.el('div', 'cdp-section-source cdp-economic-source', `${snapshotText} 未提供逐条报价时间。`));
   }
 
   public updateBrief(data: CountryIntelData): void {
     if (!this.briefBody || data.code !== this.currentCode) return;
     this.briefBody.replaceChildren();
-    if (data.accessNotice) {
-      const notice = this.el('div', 'cdp-brief-access');
-      const message = data.accessNotice === 'sign-in' ? 'premium.signInToUnlock'
-        : data.accessNotice === 'pro' ? 'premium.upgradeDesc' : 'countryBrief.briefUnavailable';
-      notice.append(this.el('p', 'panel-locked-desc', t(message)));
-      if (data.accessNotice === 'sign-in') {
-        const button = this.el('button', 'panel-locked-cta', t('auth.signIn'));
-        button.type = 'button';
-        button.addEventListener('click', () => {
-          void import('@/services/clerk')
-            .then(({ openSignIn }) => openSignIn())
-            .catch(() => showToast(t('countryBrief.briefUnavailable')));
-        });
-        notice.append(button);
-      } else if (data.accessNotice === 'pro') {
-        const link = this.el('a', 'panel-locked-cta', t('premium.upgradeToPro'));
-        link.href = '/pro#pricing';
-        notice.append(link);
-      }
-      this.briefBody.append(notice);
-    }
-
     if (data.error || data.skipped || !data.brief) {
       this.currentBrief = null;
-      this.currentBriefGeneratedAt = null;
-      this.currentBriefCached = null;
-      this.currentBriefIsSignalRows = false;
-      if (!data.accessNotice) this.briefBody.append(this.makeEmpty(data.error || data.reason || t('countryBrief.assessmentUnavailable')));
+          this.currentBriefIsSignalRows = false;
+      this.briefBody.append(this.makeEmpty('情报简报暂时不可用，请稍后重试。'));
       return;
     }
 
     this.currentBrief = data.brief;
-    this.currentBriefGeneratedAt = data.generatedAt ?? null;
-    this.currentBriefCached = data.cached === true;
     this.currentBriefIsSignalRows = data.signalRows === true;
 
     const briefSources = collectBriefSources(data.sources ?? [], 6);
@@ -3662,9 +3634,9 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     setTrustedHtml(text, trustedHtml(summaryHtml, "legacy direct innerHTML migration"));
 
     const metaTokens: string[] = [];
-    if (data.cached) metaTokens.push('Cached');
-    if (data.fallback && !data.accessNotice) metaTokens.push('Fallback');
-    if (data.generatedAt) metaTokens.push(`Updated ${new Date(data.generatedAt).toLocaleTimeString(getLocale())}`);
+    if (data.cached) metaTokens.push('缓存');
+    if (data.fallback) metaTokens.push('备用摘要');
+    if (data.generatedAt) metaTokens.push(`更新于 ${new Date(data.generatedAt).toLocaleTimeString(getLocale())}`);
     const meta = this.el('div', 'cdp-assessment-meta', metaTokens.join(' • '));
     this.briefBody.append(text, meta);
     const sourcesFooter = renderBriefSourcesFooter(briefSources, { className: 'cdp-brief-sources' })
@@ -3685,8 +3657,8 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       expandedBrief.append(sources);
     }
     this.briefBody.append(expandedBrief);
-    if (!data.accessNotice || !signalRows || signalRows.length > 5 || sourcesFooter) {
-      const readFull = this.el('button', 'cdp-inline-action cdp-summary-only', 'Read the full brief and sources ↗');
+    if (!signalRows || signalRows.length > 5 || sourcesFooter) {
+      const readFull = this.el('button', 'cdp-inline-action cdp-summary-only', '阅读完整简报和来源 ↗');
       readFull.type = 'button';
       readFull.addEventListener('click', () => this.presentation?.selectTopic('sources'));
       this.briefBody.append(readFull);
@@ -3704,12 +3676,11 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       this.abortController = new AbortController();
       this.currentCode = '__error__';
       this.currentName = null;
-      this.currentScore = null;
-      this.currentSignals = null;
+        this.currentSignals = null;
       this.resetPanelContent();
       const wrapper = this.el('div', 'cdp-geo-error');
       wrapper.setAttribute('role', 'alert');
-      wrapper.append(this.el('div', 'cdp-geo-error-msg', 'Country brief failed to open. Please try again.'));
+      wrapper.append(this.el('div', 'cdp-geo-error-msg', '国家简报打开失败，请重试。'));
       const actions = this.el('div', 'cdp-geo-error-actions');
       const closeBtn = this.el('button', 'cdp-geo-error-close', t('countryBrief.closeBtn')) as HTMLButtonElement;
       closeBtn.type = 'button';
@@ -3748,53 +3719,16 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     const left = this.el('div', 'cdp-header-left');
     const flag = this.el('span', 'cdp-flag', CountryDeepDivePanel.toFlagEmoji(code));
     const titleWrap = this.el('div', 'cdp-title-wrap');
-    const name = this.el('h2', 'cdp-country-name', country);
-    const subtitle = this.el('div', 'cdp-country-subtitle', `WORLD MONITOR · COUNTRY BRIEF · ${code.toUpperCase()}`);
+    const name = this.el('h2', 'cdp-country-name', localizedCountryName(country, code));
+    const subtitle = this.el('div', 'cdp-country-subtitle', `世界监控 · 国别简报 · ${code.toUpperCase()}`);
     titleWrap.append(subtitle, name);
-
-    // `resetPanelContent` (called at the top of renderSkeleton) already
-    // tore down the prior FollowButton's subscriptions; here we just
-    // mount a fresh one for the new country.
-    const followHost = this.el('span', 'cdp-follow-btn-host');
-    followHost.dataset.country = code;
-    const notifyHost = this.el('span', 'cdp-notify-link-host');
-    if (this.source?.mode === 'host') {
-      const link = this.el('a', 'cdp-action-btn', 'Follow / notifications on WorldMonitor') as HTMLAnchorElement;
-      link.href = `https://www.worldmonitor.app/dashboard?c=${encodeURIComponent(code)}`;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      followHost.append(link);
-    } else {
-      const handle = renderFollowButton({
-        countryCode: code,
-        countryName: country,
-        size: 'md',
-      });
-      setTrustedHtml(followHost, trustedHtml(handle.html, "legacy direct innerHTML migration"));
-      this.followButtonTeardown = handle.attach(followHost);
-
-      // U8 (degraded path) — "Notify me about this country" sub-action.
-      // Visible only when the user is currently following this country.
-      // The schema PR for `alertRules.countries` has NOT merged, so the
-      // click just opens the existing notifications settings tab — no
-      // pre-fill. See plan U8 R9 + the TODO inside notify-country-link.ts
-      // for the future pre-fill injection point.
-      notifyHost.dataset.country = code;
-      const notifyHandle = renderNotifyCountryLink({
-        countryCode: code,
-        countryName: country,
-      });
-      setTrustedHtml(notifyHost, trustedHtml(notifyHandle.html, "legacy direct innerHTML migration"));
-      this.notifyLinkTeardown = notifyHandle.attach(notifyHost);
-    }
-
-    left.append(flag, titleWrap, followHost, notifyHost);
+    left.append(flag, titleWrap);
 
     const right = this.el('div', 'cdp-header-right');
 
     const maxBtn = this.el('button', 'cdp-maximize-btn') as HTMLButtonElement;
     maxBtn.setAttribute('type', 'button');
-    maxBtn.setAttribute('aria-label', 'Toggle maximize');
+    maxBtn.setAttribute('aria-label', '切换最大化');
     setTrustedHtml(
       maxBtn,
       trustedHtml(
@@ -3817,66 +3751,31 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       });
     });
 
-    const storyButton = this.el('button', 'cdp-action-btn', 'Create story') as HTMLButtonElement;
+    const storyButton = this.el('button', 'cdp-action-btn', '创建故事') as HTMLButtonElement;
     storyButton.setAttribute('type', 'button');
     storyButton.addEventListener('click', () => {
       void this.openOutput('story', storyButton);
     });
 
-    const exportButton = this.el('button', 'cdp-action-btn', 'Export report ↗') as HTMLButtonElement;
+    const exportButton = this.el('button', 'cdp-action-btn', '导出报告 ↗') as HTMLButtonElement;
     exportButton.setAttribute('type', 'button');
     exportButton.addEventListener('click', () => {
       void this.openOutput('report', exportButton);
     });
-    const evidenceButton = this.el('button', 'cdp-action-btn cdp-evidence-export-btn', 'Evidence') as HTMLButtonElement;
-    evidenceButton.setAttribute('type', 'button');
-    evidenceButton.setAttribute('title', 'Export evidence bundle as Markdown (PRO)');
-    evidenceButton.addEventListener('click', async () => {
-      if (evidenceButton.disabled) return;
-      if (!this.canRequestPremium()) {
-        trackGateHit('evidence-export');
-        showToast('Evidence export is available on Pro.');
-        return;
-      }
-      const signal = this.signal;
-      const code = this.currentCode;
-      evidenceButton.disabled = true;
-      try {
-        const result = await this.exportEvidenceBundle(signal);
-        if (!signal.aborted && this.signal === signal && this.currentCode === code && this.isVisible() && result) showToast(countryDownloadMessage(result));
-      } catch {
-        if (!signal.aborted && this.signal === signal && this.currentCode === code && this.isVisible()) showToast(countryDownloadMessage({ state: 'unconfirmed' }));
-      } finally { evidenceButton.disabled = false; }
-    });
-    const decisionButton = this.el('button', 'cdp-action-btn', t('components.decisionBrief.title')) as HTMLButtonElement;
-    decisionButton.type = 'button';
-    decisionButton.addEventListener('click', () => {
-      if (!this.canRequestPremium()) {
-        trackGateHit('decision-brief');
-        showToast(t('components.decisionBrief.locked'));
-        return;
-      }
-      void this.openDecisionBrief(decisionButton);
-    });
-    const commodityButton = this.el('button', 'cdp-action-btn', t('components.decisionBrief.commodityTitle')) as HTMLButtonElement;
-    commodityButton.type = 'button';
-    commodityButton.addEventListener('click', () => {
-      if (!this.canRequestPremium()) { trackGateHit('decision-brief'); showToast(t('components.decisionBrief.locked')); return; }
-      void this.openDecisionBrief(commodityButton, true);
-    });
+
     const moreActions = this.el('details', 'cdp-more-actions');
-    const moreSummary = this.el('summary', 'cdp-action-btn', t('components.countryBrief.moreActions', { defaultValue: 'More actions' }));
+    const moreSummary = this.el('summary', 'cdp-action-btn', t('components.countryBrief.moreActions', { defaultValue: '更多操作' }));
     const secondaryActions = this.el('div', 'cdp-secondary-actions');
-    secondaryActions.append(storyButton, exportButton, decisionButton, commodityButton);
+    secondaryActions.append(storyButton, exportButton);
     moreActions.append(moreSummary, secondaryActions);
-    right.append(shareBtn, evidenceButton, maxBtn, moreActions);
+    right.append(shareBtn, maxBtn, moreActions);
     header.append(left, right);
 
     const scoreCard = this.el('section', 'cdp-card cdp-score-card');
     this.scoreCard = scoreCard;
     const top = this.el('div', 'cdp-score-top');
     const label = this.el('span', 'cdp-score-label', t('countryBrief.instabilityIndex'));
-    const updated = this.el('span', 'cdp-updated', `Updated ${score?.lastUpdated ? this.shortDate(score.lastUpdated) : '—'}`);
+    const updated = this.el('span', 'cdp-updated', `更新于 ${score?.lastUpdated ? this.shortDate(score.lastUpdated) : '—'}`);
     top.append(label, updated);
     scoreCard.append(top);
 
@@ -3884,51 +3783,42 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       const band = ciiBandForLevel(score.level);
       const scoreRow = this.el('div', 'cdp-score-row');
       const value = this.el('div', `cdp-score-value cii-${band}`, `${score.score}/100`);
-      const trend = this.el('div', `cdp-trend cii-${band}`, `${score.level} · ${this.trendArrow(score.trend)} ${score.trend}`);
+      const trend = this.el('div', `cdp-trend cii-${band}`, `${localizedLevel(score.level)} · ${this.trendArrow(score.trend)} ${localizedTrend(score.trend)}`);
       scoreRow.append(value, trend);
       scoreCard.append(scoreRow);
       scoreCard.append(this.renderComponentBars(score.components));
-      scoreCard.append(this.el('p', 'cdp-measure-note', 'Higher means more instability.'));
+      scoreCard.append(this.el('p', 'cdp-measure-note', '数值越高表示越不稳定。'));
     } else {
       scoreCard.append(this.makeEmpty(t('countryBrief.ciiUnavailable')));
     }
 
     const summaryGrid = this.el('div', 'cdp-summary-grid');
-    summaryGrid.append(scoreCard, this.renderResilienceWidgetSlot(code));
+    summaryGrid.append(scoreCard);
 
     const bodyGrid = this.el('div', 'cdp-grid');
-    const isPro = this.canRequestPremium();
     const [signalsCard, signalBody] = this.sectionCard('signals', t('countryBrief.activeSignals'));
     const [timelineCard, timelineBody] = this.sectionCard('timeline', t('countryBrief.timeline'));
     let historyCard: HTMLElement | undefined;
-    let intelMemoryCard: HTMLElement | undefined;
     if (this.source?.mode !== 'host') {
       const [card, body] = this.sectionCard('history', t('countryHistory.title'));
       historyCard = card;
       new CountryHistory(body, code, this.signal);
-
-      const [memoryCard, memoryBody] = this.sectionCard(
-        'intelMemory',
-        t('countryBrief.intelMemory.title'),
-        t('countryBrief.intelMemory.help'),
-      );
-      intelMemoryCard = memoryCard;
-      this.intelMemoryBody = memoryBody;
-      memoryBody.append(isPro
-        ? this.makeLoading(t('countryBrief.intelMemory.loading'))
-        : this.makeProLocked(t('countryBrief.intelMemory.proLocked')));
     }
     const [newsCard, newsBody] = this.sectionCard('news', t('countryBrief.topNews'));
     const [militaryCard, militaryBody] = this.sectionCard('military', t('countryBrief.militaryActivity'));
     const [infraCard, infraBody] = this.sectionCard('infrastructure', t('countryBrief.infrastructure'));
     const [economicCard, economicBody] = this.sectionCard('economic', t('countryBrief.economicIndicators'));
-    const [no2ActivityCard, no2ActivityBody] = this.sectionCard('activity', 'Industrial Activity', 'Direction of Sentinel-5P tropospheric NO2 over the latest 56-day window against the same dates in prior years, after a 10% dead band. Contains modified Copernicus Sentinel data.');
+    const [no2ActivityCard, no2ActivityBody] = this.sectionCard(
+      'activity',
+      '工业活动',
+      '基于 Sentinel-5P 对流层 NO2 最新 56 天窗口与往年同期对比的工业活动方向（已应用 10% 死区）。包含经修改的 Copernicus Sentinel 数据。',
+    );
     this.no2ActivityBody = no2ActivityBody;
-    no2ActivityBody.append(this.makeLoading('Loading NO2 activity\u2026'));
+    no2ActivityBody.append(this.makeLoading('正在加载 NO2 活动…'));
     const [housingCard, housingBody] = this.sectionCard(
       'housing',
-      'Housing Cycle',
-      'BIS quarterly real residential and commercial property price indices plus household debt service ratio — early-warning signals for credit / property cycle turns.',
+      '房地产周期',
+      '国际清算银行（BIS）季度实际住宅和商业地产价格指数及家庭偿债率——信贷/房地产周期转向的早期预警信号。',
     );
     const [marketsCard, marketsBody] = this.sectionCard('markets', t('countryBrief.predictionMarkets'));
     const [briefCard, briefBody] = this.sectionCard('assessment', t('countryBrief.intelBrief'));
@@ -3937,43 +3827,13 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     this.factsBody = factsBody;
     factsBody.append(this.makeLoading(t('countryBrief.loadingFacts')));
 
-    const [energyCard, energyBody] = this.sectionCard('energy', 'Energy Profile', 'Oil import dependency, chokepoint exposure, and energy shock data from JODI, IEA, and PortWatch.');
+    const [energyCard, energyBody] = this.sectionCard('energy', '能源概况', '来自 JODI、IEA 和 PortWatch 的石油进口依赖度、咽喉要道敞口和能源冲击数据。');
     this.energyBody = this.source?.mode === 'host' ? this.el('div', 'cdp-energy-metrics') : energyBody;
     if (this.source?.mode === 'host') {
       this.hostedAtlasBody = this.el('div', 'cdp-country-atlas');
       energyBody.append(this.energyBody, this.hostedAtlasBody);
     }
-    this.energyBody.append(this.makeLoading('Loading energy data\u2026'));
-
-    const [foodStocksCard, foodStocksBody] = this.sectionCard(
-      'food',
-      t('countryBrief.foodStocks'),
-      t('countryBrief.foodStocksHelp'),
-    );
-    this.foodStocksBody = foodStocksBody;
-    // Pro-gated like every other premium card in this panel. Firing the two
-    // premium RPCs for a free user cost two guaranteed 401s per deep-dive open
-    // and painted a dead "unavailable" card where the sibling cards show the
-    // upgrade prompt.
-    if (isPro) {
-      foodStocksBody.append(this.makeLoading(t('countryBrief.loadingFoodStocks')));
-      void this.renderFoodStocks(code, foodStocksBody);
-    } else {
-      foodStocksBody.append(this.makeProLocked(t('countryBrief.foodStocksProLocked')));
-    }
-
-    const [demographicsCard, demographicsBody] = this.sectionCard(
-      'demographics',
-      t('countryBrief.demographicsCapability.title'),
-      t('countryBrief.demographicsCapability.help'),
-    );
-    this.demographicsBody = demographicsBody;
-    if (isPro) {
-      demographicsBody.append(this.makeLoading(t('countryBrief.demographicsCapability.loading')));
-      void this.renderDemographicsCapability(code, demographicsBody);
-    } else {
-      demographicsBody.append(this.makeProLocked(t('countryBrief.demographicsCapability.proLocked')));
-    }
+    this.energyBody.append(this.makeLoading('正在加载能源数据…'));
 
     const [fiveFactorScorecardCard, fiveFactorScorecardBody] = this.sectionCard(
       'factors',
@@ -3982,54 +3842,9 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     );
     this.mountFiveFactorScorecard(code, fiveFactorScorecardBody);
 
-    const [maritimeCard, maritimeBody] = this.sectionCard('maritime', 'Maritime Activity', 'Port-level tanker call volume and estimated import/export cargo weight over 30 days. Source: IMF PortWatch.');
+    const [maritimeCard, maritimeBody] = this.sectionCard('maritime', '海运活动', 'IMF PortWatch 的港口油轮停靠量和估计进出口货物重量（30 天）。');
     this.maritimeBody = maritimeBody;
-    maritimeBody.append(this.makeLoading('Loading port activity\u2026'));
-
-    const [tradeCard, tradeBody] = this.sectionCard('trade', 'Trade Exposure', 'Chokepoints most critical to this country\'s imports by sector');
-    this.tradeExposureBody = tradeBody;
-    tradeBody.append(this.makeLoading('Loading trade exposure\u2026'));
-
-    const [costShockCalcCard, costShockCalcBody] = this.sectionCard(
-      'scenario',
-      'Cost Shock Calculator',
-      'Model the per-sector added cost of a prolonged chokepoint closure. Drag the slider to change closure duration (1-90 days). Uses war risk premium + best bypass freight uplift × annual import value.',
-    );
-    this.costShockCalcBody = costShockCalcBody;
-    costShockCalcBody.append(
-      isPro ? this.makeLoading('Loading cost shock calculator\u2026') : this.makeProLocked('Upgrade to PRO for multi-sector cost shock modelling'),
-    );
-
-    const [productImportsCard, productImportsCardBody] = this.sectionCard('products', 'Product Imports', 'Top imported products by HS4 code with supplier breakdown and concentration risk.');
-    this.productImportsBody = productImportsCardBody;
-    productImportsCardBody.append(isPro ? this.makeLoading('Loading product data\u2026') : this.makeProLocked('Upgrade to PRO for product import data'));
-
-    const [commodityVulnerabilityCard, commodityVulnerabilityCardBody] = this.sectionCard(
-      'commodities',
-      t('components.supplyVulnerability.title'),
-      t('components.supplyVulnerability.help'),
-    );
-    this.commodityVulnerabilityBody = commodityVulnerabilityCardBody;
-    commodityVulnerabilityCardBody.append(isPro
-      ? this.makeLoading(t('components.supplyVulnerability.loading'))
-      : this.makeProLocked(t('components.supplyVulnerability.proLocked')));
-
-    const [debtCard, debtBody] = this.sectionCard('debt', 'National Debt', 'Government debt-to-GDP ratio, total debt, and year-over-year change in the ratio.');
-    this.debtBody = debtBody;
-    debtBody.append(isPro ? this.makeLoading('Loading debt data\u2026') : this.makeProLocked('Upgrade to PRO for national debt data'));
-
-    const [sanctionsCard, sanctionsBody] = this.sectionCard('sanctions', 'Sanctions Pressure', 'Sanctioned entities, vessels, and aircraft linked to this country.');
-    this.sanctionsBody = sanctionsBody;
-    sanctionsBody.append(isPro ? this.makeLoading('Loading sanctions data\u2026') : this.makeProLocked('Upgrade to PRO for sanctions data'));
-
-    const [comtradeCard, comtradeBody] = this.sectionCard('flows', 'Trade Flows', 'Top Comtrade trade flows sorted by value, with partner and commodity.');
-    this.comtradeBody = comtradeBody;
-    comtradeBody.append(isPro ? this.makeLoading('Loading trade flows\u2026') : this.makeProLocked('Upgrade to PRO for trade flow data'));
-
-    const [tariffCard, tariffBody] = this.sectionCard('tariffs', 'Tariff Trends', 'Effective tariff rate and historical trend direction.');
-    this.tariffBody = tariffBody;
-    tariffBody.append(isPro ? this.makeLoading('Loading tariff data\u2026') : this.makeProLocked('Upgrade to PRO for tariff trend data'));
-
+    maritimeBody.append(this.makeLoading('正在加载港口活动…'));
 
     this.signalsBody = signalBody;
     this.timelineBody = timelineBody;
@@ -4061,23 +3876,34 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     this.briefBody = briefBody;
 
     this.renderInitialSignals(signals);
-    newsBody.append(this.makeLoading('Loading country headlines…'));
-    militaryBody.append(this.makeLoading('Loading flights, vessels, and nearby bases…'));
-    infraBody.append(this.makeLoading('Computing nearby critical infrastructure…'));
-    economicBody.append(this.makeLoading('Loading available indicators…'));
-    housingBody.append(this.makeLoading('Loading housing cycle data…'));
+    newsBody.append(this.makeLoading('正在加载国家头条…'));
+    militaryBody.append(this.makeLoading('正在加载航班、舰船和附近基地…'));
+    infraBody.append(this.makeLoading('正在计算附近关键基础设施…'));
+    economicBody.append(this.makeLoading('正在加载可用指标…'));
+    housingBody.append(this.makeLoading('正在加载房地产周期数据…'));
     marketsBody.append(this.makeLoading(t('countryBrief.loadingMarkets')));
     briefBody.append(this.makeLoading(t('countryBrief.generatingBrief')));
 
-    bodyGrid.append(fiveFactorScorecardCard, factsCard, ...(chinaSummaryCard ? [chinaSummaryCard] : []), signalsCard, timelineCard, ...(historyCard ? [historyCard] : []), ...(intelMemoryCard ? [intelMemoryCard] : []), newsCard, militaryCard, sanctionsCard, economicCard, no2ActivityCard, housingCard, debtCard, comtradeCard, tariffCard, tradeCard, costShockCalcCard, productImportsCard, marketsCard, energyCard, maritimeCard, commodityVulnerabilityCard, foodStocksCard, infraCard, demographicsCard);
+    bodyGrid.append(
+      fiveFactorScorecardCard,
+      factsCard,
+      ...(chinaSummaryCard ? [chinaSummaryCard] : []),
+      signalsCard,
+      timelineCard,
+      ...(historyCard ? [historyCard] : []),
+      newsCard,
+      militaryCard,
+      economicCard,
+      no2ActivityCard,
+      housingCard,
+      marketsCard,
+      energyCard,
+      maritimeCard,
+      infraCard,
+    );
     const lead = this.el('div', 'cdp-overview-lead');
     lead.append(briefCard, summaryGrid);
-    const softWallHost = this.buildSoftWallHost(country, code);
-    if (softWallHost) {
-      shell.append(header, softWallHost, lead, bodyGrid);
-    } else {
-      shell.append(header, lead, bodyGrid);
-    }
+    shell.append(header, lead, bodyGrid);
     this.content.append(shell);
     const sectionOrder = [briefCard, ...Array.from(bodyGrid.children)];
     this.sections.sort((a, b) => sectionOrder.indexOf(a.card) - sectionOrder.indexOf(b.card));
@@ -4345,73 +4171,6 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     this.pendingResilienceEnergyMix = null;
   }
 
-  private renderResilienceWidgetSlot(code: string): HTMLElement {
-    const slot = this.el('div', 'cdp-card resilience-widget');
-    slot.append(this.makeLoading(t('countryBrief.loadingResilienceScore')));
-    const requestId = ++this.resilienceWidgetRequestId;
-
-    const renderFallback = (error: unknown) => {
-      if (requestId !== this.resilienceWidgetRequestId) return;
-      this.resilienceWidget?.destroy();
-      this.resilienceWidget = null;
-      console.warn('[CountryDeepDivePanel] Failed to load resilience widget', error);
-      this.captureCountryDeepDiveLoadFailure(error, code, {
-        message: 'Resilience widget lazy load failed',
-        widget: 'resilience',
-      });
-      slot.replaceChildren(this.makeEmpty(t('countryBrief.resilienceScoreUnavailable')));
-    };
-
-    this.hostedResilienceRead = import('@/components/ResilienceWidget')
-      .then(({ ResilienceWidget }) => {
-        if (requestId !== this.resilienceWidgetRequestId) return;
-        if (typeof ResilienceWidget !== 'function') throw new Error('ResilienceWidget export is unavailable.');
-        const widget = new ResilienceWidget(code, this.source?.mode === 'host' ? { load: country => this.source!.resilience(country, this.signal) } : undefined);
-        try {
-          if (this.pendingResilienceEnergyMix) {
-            widget.setEnergyMix(this.pendingResilienceEnergyMix);
-          }
-          this.replaceResilienceSlot(slot, widget.getElement());
-          this.resilienceWidget = widget;
-        } catch (error) {
-          widget.destroy();
-          throw error;
-        }
-      })
-      .catch(renderFallback);
-
-    return slot;
-  }
-
-  private replaceResilienceSlot(slot: HTMLElement, next: HTMLElement): void {
-    if (typeof slot.replaceWith === 'function') {
-      slot.replaceWith(next);
-      return;
-    }
-    if (typeof slot.parentNode?.replaceChild === 'function') {
-      slot.parentNode.replaceChild(next, slot);
-      return;
-    }
-    if (typeof slot.parentNode?.insertBefore === 'function' && typeof slot.parentNode?.removeChild === 'function') {
-      slot.parentNode.insertBefore(next, slot);
-      slot.parentNode.removeChild(slot);
-    }
-  }
-
-  private buildSoftWallHost(country: string, code: string): HTMLElement | null {
-    if (this.source?.mode === 'host') return null;
-    this.softWallAuthUnsub?.();
-    const softWall = createCountryBriefSoftWall({
-      country,
-      code,
-      onRestoreFocus: () => {
-        this.closeButton.focus();
-      },
-    });
-    this.softWallAuthUnsub = () => softWall.destroy();
-    return softWall.element;
-  }
-
   private tearDownFollowButton(): void {
     if (this.followButtonTeardown) {
       try {
@@ -4499,25 +4258,25 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
 
   private buildSignalChipsElement(signals: CountrySignalCounts | null): HTMLElement {
     const chips = this.el('div', 'cdp-signal-chips');
-    if (!signals) { chips.append(this.makeEmpty('Dashboard signal observations are unavailable in this host.')); return chips; }
+    if (!signals) { chips.append(this.makeEmpty('当前环境暂无可用的仪表板信号观测数据。')); return chips; }
     this.addSignalChip(chips, signals.criticalNews, t('countryBrief.chips.criticalNews'), '🚨', 'conflict');
     this.addSignalChip(chips, signals.protests, t('countryBrief.chips.protests'), '📢', 'protest');
-    this.addSignalChip(chips, signals.militaryFlights, t('countryBrief.chips.militaryAir'), '✈️', 'military', `${signals.militaryFlights ?? 'unknown'} near · ${signals.militaryFlightsInCountry ?? 'unknown'} inside borders`);
-    this.addSignalChip(chips, signals.militaryVessels, t('countryBrief.chips.navalVessels'), '⚓', 'military', `${signals.militaryVessels ?? 'unknown'} near · ${signals.militaryVesselsInCountry ?? 'unknown'} inside borders`);
+    this.addSignalChip(chips, signals.militaryFlights, t('countryBrief.chips.militaryAir'), '✈️', 'military', `附近 ${signals.militaryFlights ?? '未知'} 架 · 境内 ${signals.militaryFlightsInCountry ?? '未知'} 架`);
+    this.addSignalChip(chips, signals.militaryVessels, t('countryBrief.chips.navalVessels'), '⚓', 'military', `附近 ${signals.militaryVessels ?? '未知'} 艘 · 境内 ${signals.militaryVesselsInCountry ?? '未知'} 艘`);
     this.addSignalChip(chips, signals.outages, t('countryBrief.chips.outages'), '🌐', 'outage');
     this.addSignalChip(chips, signals.aisDisruptions, t('countryBrief.chips.aisDisruptions'), '🚢', 'outage');
     this.addSignalChip(chips, signals.satelliteFires, t('countryBrief.chips.satelliteFires'), '🔥', 'climate');
-    this.addSignalChip(chips, signals.radiationAnomalies, 'Radiation anomalies', '☢️', 'outage');
+    this.addSignalChip(chips, signals.radiationAnomalies, '辐射异常', '☢️', 'outage');
     if (signals.temporalAnomalies === null) {
       chips.append(this.makeSignalChip(`⏱️ ${t('countryBrief.chips.temporalUnavailable')}`, 'outage'));
     } else {
       this.addSignalChip(chips, signals.temporalAnomalies, t('countryBrief.chips.temporalAnomalies'), '⏱️', 'outage');
     }
     this.addSignalChip(chips, signals.cyberThreats, t('countryBrief.chips.cyberThreats'), '🛡️', 'conflict');
-    this.addSignalChip(chips, signals.thermalEscalations, 'Thermal escalations', '🌡️', 'climate');
+    this.addSignalChip(chips, signals.thermalEscalations, '热异常升级', '🌡️', 'climate');
     this.addSignalChip(chips, signals.earthquakes, t('countryBrief.chips.earthquakes'), '🌍', 'quake');
     if (signals.displacementOutflow === null) {
-      chips.append(this.makeSignalChip(`🌊 ${t('countryBrief.chips.displaced')} unavailable`, 'unavailable'));
+      chips.append(this.makeSignalChip(`🌊 ${t('countryBrief.chips.displaced')} 不可用`, 'unavailable'));
     } else if (signals.displacementOutflow > 0) {
       const fmt = signals.displacementOutflow >= 1_000_000
         ? `${(signals.displacementOutflow / 1_000_000).toFixed(1)}M`
@@ -4528,7 +4287,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     this.addSignalChip(chips, signals.conflictEvents, t('countryBrief.chips.conflictEvents'), '⚔️', 'conflict');
     this.addSignalChip(chips, signals.activeStrikes, t('countryBrief.chips.activeStrikes'), '💥', 'conflict');
     if (signals.travelAdvisories === null) {
-      chips.append(this.makeSignalChip(`⚠️ ${t('countryBrief.chips.advisory')} unavailable`, 'unavailable'));
+      chips.append(this.makeSignalChip(`⚠️ ${t('countryBrief.chips.advisory')} 不可用`, 'unavailable'));
     } else if (signals.travelAdvisories > 0 && signals.travelAdvisoryMaxLevel) {
       const advLabel = signals.travelAdvisoryMaxLevel === 'do-not-travel' ? t('countryBrief.chips.doNotTravel')
         : signals.travelAdvisoryMaxLevel === 'reconsider' ? t('countryBrief.chips.reconsiderTravel')
@@ -4550,7 +4309,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
   private renderInitialSignals(signals: CountrySignalCounts | null): void {
     if (!this.signalsBody) return;
     this.signalsBody.replaceChildren();
-    if (!signals) { this.signalsBody.append(this.makeEmpty('Dashboard signal observations are unavailable in this host.')); return; }
+    if (!signals) { this.signalsBody.append(this.makeEmpty('当前环境暂无可用的仪表板信号观测数据。')); return; }
 
     const chips = this.buildSignalChipsElement(signals);
     this.signalsBody.append(chips);
@@ -4561,11 +4320,11 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
 
     if (this.qualifiedCountrySignals?.countryCode === this.currentCode) this.updateQualifiedCountrySignals(this.qualifiedCountrySignals);
     else if (this.currentSignalDetails && this.currentSignalDetails !== 'unavailable') this.updateSignalDetails(this.currentSignalDetails);
-    else this.signalBreakdownBody.append(this.makeEmpty('Aggregate severity and recent high-severity observations are unavailable. Qualified country observations are loading.'));
+    else this.signalBreakdownBody.append(this.makeEmpty('暂无汇总严重程度和近期高严重度观测数据，正在加载经过验证的国家观测数据。'));
   }
 
   private addSignalChip(container: HTMLElement, count: number | null, label: string, icon: string, cls: string, tooltip?: string): void {
-    if (count === null) { container.append(this.makeSignalChip(`${icon} ${label} unavailable`, 'unavailable')); return; }
+    if (count === null) { container.append(this.makeSignalChip(`${icon} ${label} 不可用`, 'unavailable')); return; }
     if (count <= 0) return;
     container.append(this.makeSignalChip(`${icon} ${count} ${label}`, cls, tooltip));
   }
@@ -4634,7 +4393,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
         this.badge(item.severity.toUpperCase(), `cdp-severity-badge sev-${item.severity}`),
       );
       const desc = this.el('div', 'cdp-signal-desc', item.description);
-      const ts = this.el('div', 'cdp-signal-time', item.timestamp ? this.formatRelativeTime(item.timestamp) : 'Source time unknown');
+      const ts = this.el('div', 'cdp-signal-time', item.timestamp ? this.formatRelativeTime(item.timestamp) : '来源时间未知');
       if (item.source) row.append(this.el('div', 'cdp-economic-source', item.source));
       row.append(line, desc, ts);
       this.signalRecentBody.append(row);
@@ -4653,7 +4412,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     for (const indicator of this.economicIndicators.slice(0, 6)) {
       const row = this.el('div', 'cdp-economic-item');
       const top = this.el('div', 'cdp-economic-top');
-      const isMarketRow = indicator.label === 'Stock Index' || indicator.label === 'Weekly Momentum';
+      const isMarketRow = indicator.label === '股票指数' || indicator.label === '周涨跌幅';
       const trendClass = isMarketRow ? `trend-market-${indicator.trend}` : `trend-${indicator.trend}`;
       top.append(
         this.el('span', 'cdp-economic-label', indicator.label),
@@ -4891,7 +4650,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
 
     const panel = this.el('aside', 'country-deep-dive');
     panel.id = 'country-deep-dive-panel';
-    panel.setAttribute('aria-label', 'Country Intelligence');
+    panel.setAttribute('aria-label', '国家情报');
     panel.setAttribute('aria-hidden', 'true');
 
     const shell = this.el('div', 'country-deep-dive-shell');
@@ -4921,7 +4680,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       explanation.hidden = true;
       tip.setAttribute('title', helpText);
       tip.setAttribute('type', 'button');
-      tip.setAttribute('aria-label', `About ${title}`);
+      tip.setAttribute('aria-label', `关于 ${title}`);
       tip.setAttribute('aria-controls', explanation.id);
       tip.setAttribute('aria-describedby', explanation.id);
       tip.setAttribute('aria-expanded', 'false');
@@ -4984,42 +4743,6 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     target?.focus({ preventScroll: true });
   }
 
-  private async openDecisionBrief(trigger: HTMLButtonElement, commodity = false): Promise<void> {
-    const code = this.currentCode;
-    const name = this.currentName;
-    const signal = this.signal;
-    if (!code || !name || this.outputClose || this.outputRequestSignal === signal) return;
-    this.outputRequestSignal = signal;
-    trigger.disabled = true;
-    try {
-      const [{ createDecisionBriefOutput, createCommodityBriefOutput }, { captureDecisionBrief, captureCommodityBrief }, { buildDecisionBrief, buildCommodityBrief, COMMODITY_BRIEF_OPTIONS }] = await Promise.all([
-        import('./CountryBriefOutput'), import('@/services/decision-brief'), import('@/utils/decision-brief'),
-      ]);
-      if (signal.aborted || this.signal !== signal || this.currentCode !== code || !this.isVisible() || this.outputClose) return;
-      const shell = this.content.querySelector<HTMLElement>('.cdp-shell')!;
-      const scrollTop = this.content.scrollTop;
-      const outputController = new AbortController();
-      const outputSignal = AbortSignal.any([signal, outputController.signal]);
-      const output = commodity ? createCommodityBriefOutput({ code, name }, outputSignal, COMMODITY_BRIEF_OPTIONS,
-        async (selection, requestSignal) => buildCommodityBrief(selection, await captureCommodityBrief(selection, requestSignal, this.source)),
-        () => this.outputClose?.()) : createDecisionBriefOutput({ code, name }, outputSignal,
-        async (selection, requestSignal) => buildDecisionBrief(selection, await captureDecisionBrief(selection, requestSignal, this.source)),
-        () => this.outputClose?.());
-      this.outputClose = () => {
-        outputController.abort();
-        output.remove(); shell.hidden = false; this.outputClose = null;
-        this.content.scrollTop = scrollTop; this.restoreActionFocus(trigger);
-      };
-      shell.hidden = true; this.content.append(output); this.content.scrollTop = 0;
-      output.querySelector<HTMLButtonElement>('button')?.focus();
-    } catch {
-      showToast('Could not prepare the decision brief. Please retry.');
-    } finally {
-      if (this.outputRequestSignal === signal) this.outputRequestSignal = null;
-      trigger.disabled = false;
-    }
-  }
-
   private async openOutput(kind: 'story' | 'report', trigger: HTMLButtonElement): Promise<void> {
     const code = this.currentCode;
     const signal = this.signal;
@@ -5033,8 +4756,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
         id: section.id, title: section.title, topics: BRIEF_SECTIONS[section.id], state: briefSectionState(section), content: freezeBriefContent(section.card),
       }));
       for (const [id, title, selector] of [
-        ['instability', 'Country Instability Index', '.cdp-score-card'],
-        ['resilience-model', 'Resilience Score', '.resilience-widget'],
+        ['instability', '国家不稳定指数', '.cdp-score-card'],
       ]) {
         const card = this.content.querySelector<HTMLElement>(selector!);
         if (card) sections.unshift({ id: id!, title: title!, topics: ['overview', 'resilience'],
@@ -5042,7 +4764,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
           content: freezeBriefContent(card) });
       }
       const assessment = this.el('div', 'cdp-story-assessment');
-      assessment.append(this.el('p', '', this.currentBrief ? summarizeCountryBrief(this.currentBrief).replace(/\*\*/g, '') : 'Assessment is not available in this snapshot.'));
+      assessment.append(this.el('p', '', this.currentBrief ? summarizeCountryBrief(this.currentBrief).replace(/\*\*/g, '') : '此快照暂无评估内容。'));
       const assessmentMeta = this.briefBody?.querySelector<HTMLElement>('.cdp-assessment-meta');
       if (assessmentMeta) assessment.append(freezeBriefContent(assessmentMeta));
       const assessmentBody = this.briefBody?.querySelector<HTMLElement>(':scope > .cdp-expanded-only') ?? this.briefBody;
@@ -5051,12 +4773,12 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       factors?.querySelector('.cdp-scorecard-evidence')?.remove();
       const headlines = this.el('div');
       for (const row of Array.from(this.newsBody?.querySelectorAll<HTMLElement>('.cdp-news-entry') ?? []).slice(0, 3)) headlines.append(freezeBriefContent(row));
-      if (!headlines.childElementCount) headlines.append(this.makeEmpty('No headlines available in this snapshot.'));
+      if (!headlines.childElementCount) headlines.append(this.makeEmpty('此快照暂无头条新闻。'));
       const snapshot: import('./CountryBriefOutput').BriefOutputSnapshot = {
-        country: this.currentName, code, capturedAt: new Date().toISOString(), sections,
-        story: [{ title: 'The assessment', content: assessment },
-          ...(factors ? [{ title: 'Capacity across five factors', content: factors }] : []),
-          { title: 'Top country headlines', content: headlines }],
+        country: localizedCountryName(this.currentName, code), code, capturedAt: new Date().toISOString(), sections,
+        story: [{ title: '评估摘要', content: assessment },
+          ...(factors ? [{ title: '五维能力评估', content: factors }] : []),
+          { title: '国家头条新闻', content: headlines }],
       };
       const shell = this.content.querySelector<HTMLElement>('.cdp-shell')!;
       const scrollTop = this.content.scrollTop;
@@ -5074,76 +4796,12 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       output.querySelector<HTMLButtonElement>('button')?.focus();
     } catch (error) {
       console.error('[CountryBrief] Output preview failed:', error);
-      showToast('Could not prepare the preview. Please try again.');
+      showToast('无法准备预览，请重试。');
     } finally {
       if (this.outputRequestSignal === signal) this.outputRequestSignal = null;
       trigger.disabled = false;
     }
   }
-
-  private async exportEvidenceBundle(signal: AbortSignal): Promise<import('@/utils/country-text-download').CountryDownloadResult | undefined> {
-    if (!this.currentCode || !this.currentName) return;
-    const exportedAt = new Date().toISOString();
-    const data: CountryEvidenceBundleInput = {
-      country: this.currentName,
-      code: this.currentCode,
-      context: 'Country dossier',
-      generatedAt: exportedAt,
-      exportedAt,
-    };
-
-    if (this.currentScore) {
-      data.score = this.currentScore.score;
-      data.level = this.currentScore.level;
-      data.trend = this.currentScore.trend;
-      data.components = this.currentScore.components;
-    }
-    if (this.currentSignals) {
-      data.signals = {
-        criticalNews: this.currentSignals.criticalNews,
-        protests: this.currentSignals.protests,
-        militaryFlights: this.currentSignals.militaryFlights,
-        militaryVessels: this.currentSignals.militaryVessels,
-        militaryFlightsInCountry: this.currentSignals.militaryFlightsInCountry,
-        militaryVesselsInCountry: this.currentSignals.militaryVesselsInCountry,
-        outages: this.currentSignals.outages,
-        aisDisruptions: this.currentSignals.aisDisruptions,
-        satelliteFires: this.currentSignals.satelliteFires,
-        radiationAnomalies: this.currentSignals.radiationAnomalies,
-        temporalAnomalies: this.currentSignals.temporalAnomalies,
-        globalTemporalAnomalies: this.currentSignals.globalTemporalAnomalies ?? null,
-        cyberThreats: this.currentSignals.cyberThreats,
-        earthquakes: this.currentSignals.earthquakes,
-        displacementOutflow: this.currentSignals.displacementOutflow,
-        climateStress: this.currentSignals.climateStress,
-        conflictEvents: this.currentSignals.conflictEvents,
-        activeStrikes: this.currentSignals.activeStrikes,
-        orefSirens: this.currentSignals.orefSirens,
-        orefHistory24h: this.currentSignals.orefHistory24h,
-        aviationDisruptions: this.currentSignals.aviationDisruptions,
-        travelAdvisories: this.currentSignals.travelAdvisories,
-        travelAdvisoryMaxLevel: this.currentSignals.travelAdvisoryMaxLevel,
-        gpsJammingHexes: this.currentSignals.gpsJammingHexes,
-        thermalEscalations: this.currentSignals.thermalEscalations,
-        sanctionsDesignations: this.currentSignals.sanctionsDesignations,
-        sanctionsNewDesignations: this.currentSignals.sanctionsNewDesignations,
-      };
-    }
-    if (this.currentBrief) data.brief = this.currentBrief;
-    if (this.currentBriefGeneratedAt) data.briefGeneratedAt = new Date(this.currentBriefGeneratedAt).toISOString();
-    if (this.currentBriefCached != null) data.briefCached = this.currentBriefCached;
-    if (this.currentHeadlines.length > 0) {
-      data.headlines = this.currentHeadlines.map((headline) => ({
-        title: headline.title,
-        source: headline.source,
-        link: headline.link,
-        pubDate: headline.pubDate ? new Date(headline.pubDate).toISOString() : undefined,
-      }));
-    }
-    data.signalCoverageNotes = this.signalCoverageNotes;
-    return this.downloadText(countryEvidenceMarkdownArtifact(data), signal);
-  }
-
 
   private trendArrow(trend: CountryScore['trend']): string {
     if (trend === 'rising') return '↑';
@@ -5171,7 +4829,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
 
   private shortDate(value: Date | string): string {
     const date = value instanceof Date ? value : new Date(value);
-    if (!Number.isFinite(date.getTime())) return 'Unknown';
+    if (!Number.isFinite(date.getTime())) return '未知';
     return date.toLocaleString(getLocale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   }
 

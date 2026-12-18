@@ -13,7 +13,6 @@ import type { AppContext, AppModule, CountryBriefSignals } from '@/app/app-conte
 import type { CountrySignalCounts } from '@/types';
 import { getSignalAggregator } from '@/app/lazy-services';
 import type { CountrySignalCluster } from '@/services/signal-aggregator';
-import { premiumFetch } from '@/services/premium-fetch';
 import type {
   CountryDeepDiveEconomicIndicator,
   CountryDeepDiveMilitarySummary,
@@ -70,7 +69,7 @@ import { isHeadlineMemoryEnabled } from '@/services/ai-flow-settings';
 import { t, getCurrentLanguage } from '@/services/i18n';
 import { copyText } from '@/utils/copy-text';
 import { trackCountrySelected, trackCountryBriefOpened } from '@/services/analytics';
-import { isDesktopRuntime, toApiUrl } from '@/services/runtime';
+import { isDesktopRuntime } from '@/services/runtime';
 import { raceWebMcpAbort, throwIfWebMcpAborted } from '@/services/webmcp';
 import type { StrategicPosturePanel } from '@/components/StrategicPosturePanel';
 import type { NewsItem } from '@/types';
@@ -954,7 +953,7 @@ export class CountryIntelManager implements AppModule {
               // visitors get the page's neutral "unavailable" text.
               this.ctx.countryBriefPage?.updateBrief({
                 brief: '', country, code, accessNotice,
-                error: isDesktopRuntime() ? 'No AI service available. Configure OPENROUTER_API_KEY in Settings for full briefs.' : undefined,
+                error: isDesktopRuntime() ? '暂无可用 AI 服务，请在设置中配置 OPENROUTER_API_KEY 以生成完整简报。' : undefined,
               });
             }
           }
@@ -1099,57 +1098,16 @@ export class CountryIntelManager implements AppModule {
     return this.mountCountryTimeline(code, country, this.currentCoverageEvents);
   }
 
-  private async fetchCountryIntelBrief(code: string, contextSnapshot: string, framework = ''): Promise<CountryIntelBriefResult> {
-    const lang = getCurrentLanguage();
-    const params = new URLSearchParams({ country_code: code, lang });
-    const trimmed = contextSnapshot.trim();
-    const effectiveFramework = framework.slice(0, 2000);
-    if (effectiveFramework && trimmed.length > 0) {
-      params.set('context', trimmed.slice(0, 3800));
-    }
-    if (effectiveFramework) {
-      params.set('framework', effectiveFramework);
-    }
-
-    const resp = await premiumFetch(toApiUrl(`/api/intelligence/v1/get-country-intel-brief?${params.toString()}`), {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal: this.ctx.countryBriefPage?.signal,
-    });
-    if (!resp.ok) {
-      let accessNotice: CountryIntelBriefResult['accessNotice'];
-      if (!isDesktopRuntime() && (resp.status === 401 || resp.status === 403)) {
-        const { classifyDenialResponse, reconcileSessionDenial } = await import('@/services/premium-denial');
-        const denial = await classifyDenialResponse(resp, readClientEntitlementBelief(getAuthState()));
-        if (denial) {
-          const auth = getAuthState();
-          const verdict = reconcileSessionDenial(denial, auth.user !== null || auth.isPending);
-          accessNotice = verdict === 'sign_in_required' ? 'sign-in'
-            : verdict === 'upgrade_required' ? 'pro' : 'unavailable';
-        }
-      }
-      return { brief: '', sources: [], evidence: [], accessNotice };
-    }
-
-    const body = (await resp.json()) as {
-      brief?: string;
-      sources?: BriefSource[];
-      evidence?: unknown;
-      generatedAt?: string | number;
-      cached?: boolean;
-    };
-    return {
-      brief: typeof body.brief === 'string' ? body.brief.trim() : '',
-      sources: collectBriefSources(body.sources ?? [], 6),
-      evidence: Array.isArray(body.evidence)
-        ? body.evidence.filter((item): item is IntelBriefEvidence =>
-          !!item && typeof item === 'object' && typeof (item as IntelBriefEvidence).id === 'string')
-        : [],
-      generatedAt: body.generatedAt,
-      cached: body.cached,
-    };
+  private async fetchCountryIntelBrief(
+    _code: string,
+    _contextSnapshot: string,
+    _framework = '',
+  ): Promise<CountryIntelBriefResult> {
+    // The hosted AI brief endpoint is account/entitlement-gated. This build
+    // intentionally omits login/Pro features, so use the local Chinese signal
+    // summary fallback instead of showing a sign-in prompt.
+    return { brief: '', sources: [], evidence: [] };
   }
-
 
   private buildFallbackSignalLines(
     score: CountryScore | null,

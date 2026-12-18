@@ -434,7 +434,9 @@ function isFeatureFlagEnabled(): boolean {
  * — instead of duplicating the `import.meta.env` parse.
  */
 export function isFollowFeatureEnabled(): boolean {
-  return isFeatureFlagEnabled();
+  // This self-hosted Chinese build has no account backend, so login-gated
+  // follow/watchlist features are intentionally hidden.
+  return false;
 }
 
 // ---------------------------------------------------------------------------

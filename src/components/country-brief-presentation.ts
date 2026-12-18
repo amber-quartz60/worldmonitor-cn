@@ -40,9 +40,9 @@ export class CountryBriefPresentation {
   private mode: 'summary' | 'full' = 'full';
   private observer: MutationObserver | null = null;
   private readonly status = h('span', { role: 'status', 'aria-live': 'polite' });
-  private readonly nav = h('nav', { className: 'cdp-topic-nav', 'aria-label': 'Country topics' });
-  private readonly index = h('nav', { className: 'cdp-section-index', 'aria-label': 'Sections in this topic' });
-  private readonly modeButtons = h('div', { className: 'cdp-reading-modes', 'aria-label': 'Brief reading mode' });
+  private readonly nav = h('nav', { className: 'cdp-topic-nav', 'aria-label': '国家议题' });
+  private readonly index = h('nav', { className: 'cdp-section-index', 'aria-label': '本议题下的板块' });
+  private readonly modeButtons = h('div', { className: 'cdp-reading-modes', 'aria-label': '简报阅读模式' });
   private readonly explore = h('div', { className: 'cdp-explore' });
   // The view keeps the links it built. Re-querying the index broke every
   // topic click once a link left it (Sentry WORLDMONITOR-1KF, #12428).
@@ -51,7 +51,7 @@ export class CountryBriefPresentation {
 
   constructor(private readonly shell: HTMLElement, readonly sections: BriefSection[]) {
     for (const mode of ['summary', 'full'] as const) {
-      const button = h('button', { type: 'button', 'data-mode': mode }, mode === 'summary' ? 'Summary' : 'Full brief');
+      const button = h('button', { type: 'button', 'data-mode': mode }, mode === 'summary' ? '摘要' : '完整简报');
       button.addEventListener('click', () => {
         this.mode = mode;
         this.topic = mode === 'summary' ? 'overview' : 'all';
@@ -64,7 +64,7 @@ export class CountryBriefPresentation {
       button.addEventListener('click', () => this.selectTopic(topic as BriefTopic));
       this.nav.append(button);
       if (topic !== 'overview' && topic !== 'all' && topic !== 'sources') {
-        const tile = h('button', { type: 'button' }, h('strong', {}, label), h('span', {}, 'Explore this topic ↗'));
+        const tile = h('button', { type: 'button' }, h('strong', {}, label), h('span', {}, '探索此主题 ↗'));
         tile.addEventListener('click', () => this.selectTopic(topic as BriefTopic));
         this.explore.append(tile);
       }
@@ -73,7 +73,7 @@ export class CountryBriefPresentation {
     shell.insertBefore(h('div', { className: 'cdp-reading-controls' }, this.modeButtons), lead);
     shell.insertBefore(this.nav, lead);
     shell.insertBefore(h('div', { className: 'cdp-load-status' }, this.status,
-      h('span', {}, 'Sources update independently. Observation dates stay with each measure.')), lead);
+      h('span', {}, '各数据源独立更新。观测日期随每项指标而定。')), lead);
     const grid = shell.querySelector<HTMLElement>('.cdp-grid')!;
     const reading = h('div', { className: 'cdp-reading-grid' });
     shell.insertBefore(reading, grid);
@@ -170,10 +170,10 @@ export class CountryBriefPresentation {
       section.card.dataset.loadState = state;
       section.card.setAttribute('aria-busy', String(state === 'loading'));
     }
-    const text = [`${counts.ready} sections ready`,
-      counts.loading ? `${counts.loading} loading` : '',
-      counts.unavailable ? `${counts.unavailable} unavailable` : '',
-      counts.locked ? `${counts.locked} Pro` : ''].filter(Boolean).join(' · ');
+    const text = [`${counts.ready} 个板块已就绪`,
+      counts.loading ? `${counts.loading} 个加载中` : '',
+      counts.unavailable ? `${counts.unavailable} 个不可用` : '',
+      counts.locked ? `${counts.locked} 个暂不可用` : ''].filter(Boolean).join(' · ');
     if (this.status.textContent !== text) this.status.textContent = text;
   }
 

@@ -17,7 +17,7 @@
   window.__wmAutoTranslateInstalled = true;
 
   var EXPLICIT_LOCALE_KEY = 'wm-locale-explicit';
-  var CACHE_STORAGE_PREFIX = 'wm-auto-translate:v2:';
+  var CACHE_STORAGE_PREFIX = 'wm-auto-translate:v3:';
   var ENDPOINT = '/api/translate';
   var MAX_BATCH_TEXTS = 24;
   var MAX_BATCH_CHARS = 9000;
@@ -110,6 +110,7 @@
     return null;
   }
   function setCached(text, translated, persist) {
+    if (!translated || translated === text) return;
     if (persist === false) {
       memoryOnly[text] = translated;
       return;
@@ -133,8 +134,9 @@
       targetsByCore[core] = list = [];
     }
     list.push(record);
-    if (getCached(core) !== null) {
-      applyTranslation(core, getCached(core));
+    var cached = getCached(core);
+    if (cached !== null && cached !== core) {
+      applyTranslation(core, cached);
       return;
     }
     if (!queuedSet[core] && !disabled) {
@@ -236,7 +238,6 @@
     if (parent.closest && parent.closest(SKIP_TEXT_CLOSEST)) return;
     var parts = splitOuterWhitespace(value);
     if (!shouldTranslateCore(parts.core)) return;
-    if (getCached(parts.core) === parts.core) return;
     addTarget(parts.core, {
       kind: 'text', node: node, value: value,
       leading: parts.leading, trailing: parts.trailing
@@ -254,7 +255,6 @@
     if (!value || !LETTER_RE.test(value)) return;
     var parts = splitOuterWhitespace(value);
     if (!shouldTranslateCore(parts.core)) return;
-    if (getCached(parts.core) === parts.core) return;
     addTarget(parts.core, {
       kind: 'attr', el: el, name: name, value: value,
       leading: parts.leading, trailing: parts.trailing
@@ -479,14 +479,46 @@
     }, function () { return results; });
   }
 
+  var retryCounts = Object.create(null);
   function applyBatchResults(batch, results) {
     inFlight = false;
     consecutiveFailures = 0;
+    var missing = [];
     for (var i = 0; i < batch.length; i++) {
       var core = batch[i];
-      var translated = results[i] ? results[i] : core;
-      setCached(core, translated, translated !== core);
-      applyTranslation(core, translated);
+      var translated = results[i];
+      if (translated && translated !== core) {
+        delete retryCounts[core];
+        setCached(core, translated, true);
+        applyTranslation(core, translated);
+      } else {
+        missing.push(core);
+      }
+    }
+    if (missing.length > 0) {
+      var retry = [];
+      var maxAttempts = 0;
+      for (var j = 0; j < missing.length; j++) {
+        var missingCore = missing[j];
+        var attempts = (retryCounts[missingCore] || 0) + 1;
+        retryCounts[missingCore] = attempts;
+        if (attempts <= 3 && targetsByCore[missingCore]) {
+          retry.push(missingCore);
+          if (attempts > maxAttempts) maxAttempts = attempts;
+        }
+      }
+      if (retry.length > 0) {
+        setTimeout(function () {
+          for (var k = 0; k < retry.length; k++) {
+            var retryCore = retry[k];
+            if (!queuedSet[retryCore] && targetsByCore[retryCore]) {
+              queuedSet[retryCore] = true;
+              queuedCores.push(retryCore);
+            }
+          }
+          scheduleFlush();
+        }, 1200 * Math.max(1, maxAttempts));
+      }
     }
     if (queuedCores.length > 0) scheduleFlush();
   }

@@ -1,12 +1,12 @@
 export const BRIEF_TOPICS = {
-  overview: 'Overview',
-  all: 'All sections',
-  resilience: 'Resilience',
-  security: 'Security',
-  economy: 'Economy & trade',
-  resources: 'Resources & infrastructure',
-  society: 'Society',
-  sources: 'Sources',
+  overview: '概览',
+  all: '全部板块',
+  resilience: '韧性',
+  security: '安全',
+  economy: '经济与贸易',
+  resources: '资源与基础设施',
+  society: '社会',
+  sources: '数据源',
 } as const;
 
 export type BriefTopic = keyof typeof BRIEF_TOPICS;

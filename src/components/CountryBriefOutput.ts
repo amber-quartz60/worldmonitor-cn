@@ -117,8 +117,8 @@ function downloadHtml(name: string, article: HTMLElement, title: string, lang?: 
 }
 
 export function createCountryBriefOutput(snapshot: BriefOutputSnapshot, kind: 'story' | 'report', onClose: () => void, deliver: CountryTextDownload = attemptWebCountryDownload, parentSignal?: AbortSignal): HTMLElement {
-  const output = h('section', { className: 'cdp-output', 'aria-label': kind === 'story' ? 'Create a country story' : 'Export country report' });
-  const close = h('button', { type: 'button', className: 'cdp-action-btn' }, '← Back to brief');
+  const output = h('section', { className: 'cdp-output', 'aria-label': kind === 'story' ? '创建国家故事' : '导出国家报告' });
+  const close = h('button', { type: 'button', className: 'cdp-action-btn' }, '← 返回简报');
   const cancellation = new AbortController();
   const signal = combineAbortSignals(parentSignal ? [parentSignal, cancellation.signal] : [cancellation.signal]);
   close.addEventListener('click', () => { cancellation.abort(); onClose(); });
@@ -128,14 +128,14 @@ export function createCountryBriefOutput(snapshot: BriefOutputSnapshot, kind: 's
   let selectedTopic: BriefTopic = 'all';
   let slide = 0;
   const selected = () => snapshot.sections.filter(section => selectedTopic === 'all' || section.topics.includes(selectedTopic));
-  const heading = () => h('header', {}, h('p', { className: 'cdp-country-subtitle' }, 'WORLD MONITOR · COUNTRY BRIEF'),
-    h('h1', {}, snapshot.country), h('p', { className: 'cdp-measure-note' }, `Captured ${new Date(snapshot.capturedAt).toLocaleString('en-US')} · ${snapshot.code}`));
+  const heading = () => h('header', {}, h('p', { className: 'cdp-country-subtitle' }, '世界监控 · 国别简报'),
+    h('h1', {}, snapshot.country), h('p', { className: 'cdp-measure-note' }, `采集于 ${new Date(snapshot.capturedAt).toLocaleString('zh-CN')} · ${snapshot.code}`));
   const renderReport = (): void => {
     const sections = selected();
     const incomplete = sections.filter(section => section.state !== 'ready');
     paper.replaceChildren(heading(), h('div', { className: 'cdp-output-manifest' },
-      `${BRIEF_TOPICS[selectedTopic]} · ${sections.length} sections. This snapshot keeps each source date and the currently selected scenario/product. `,
-      incomplete.length ? `${incomplete.length} sections incomplete: ${incomplete.map(section => `${section.title} (${section.state})`).join(', ')}.` : 'All selected sections are available.'),
+      `${BRIEF_TOPICS[selectedTopic]} · 共 ${sections.length} 个板块。此快照保留各来源日期及当前选择的场景/产品。`,
+      incomplete.length ? `${incomplete.length} 个板块不完整：${incomplete.map(section => `${section.title}（${({ ready: '可用', loading: '加载中', unavailable: '不可用', locked: '不可用' } as Record<string, string>)[section.state] ?? section.state}）`).join('、')}。` : '所选板块均可用。'),
     ...sections.map(section => section.content.cloneNode(true)));
   };
   const renderStory = (): void => {
@@ -143,17 +143,17 @@ export function createCountryBriefOutput(snapshot: BriefOutputSnapshot, kind: 's
     paper.replaceChildren(heading(), h('div', { className: 'cdp-output-story-slide' },
       h('p', { className: 'cdp-country-subtitle' }, `${slide + 1} / ${snapshot.story.length}`),
       h('h2', {}, item.title), item.content.cloneNode(true)),
-    h('p', { className: 'cdp-output-manifest' }, 'A snapshot of this country brief. Source dates and evidence coverage vary. See the full report for supporting details.'));
+    h('p', { className: 'cdp-output-manifest' }, '本快照摘录自该国别简报。各来源日期和证据覆盖范围可能不同，完整细节请参阅完整报告。'));
   };
   if (kind === 'report') {
-    const scope = h('select', { 'aria-label': 'Report scope' }) as HTMLSelectElement;
-    for (const [topic, label] of Object.entries(BRIEF_TOPICS)) scope.append(h('option', { value: topic, selected: topic === 'all' }, topic === 'overview' ? 'Overview & scores' : label));
+    const scope = h('select', { 'aria-label': '报告范围' }) as HTMLSelectElement;
+    for (const [topic, label] of Object.entries(BRIEF_TOPICS)) scope.append(h('option', { value: topic, selected: topic === 'all' }, topic === 'overview' ? '概览与评分' : label));
     scope.addEventListener('change', () => { selectedTopic = scope.value as BriefTopic; renderReport(); });
-    controls.append(h('label', {}, 'Report scope', scope));
+    controls.append(h('label', {}, '报告范围', scope));
     renderReport();
   } else {
-    const previous = h('button', { type: 'button', 'aria-label': 'Previous story slide' }, '←');
-    const next = h('button', { type: 'button', 'aria-label': 'Next story slide' }, '→');
+    const previous = h('button', { type: 'button', 'aria-label': '上一页故事' }, '←');
+    const next = h('button', { type: 'button', 'aria-label': '下一页故事' }, '→');
     const counter = h('span', {}, `1 / ${snapshot.story.length}`);
     const change = (step: number): void => {
       slide = (slide + step + snapshot.story.length) % snapshot.story.length;
@@ -162,14 +162,14 @@ export function createCountryBriefOutput(snapshot: BriefOutputSnapshot, kind: 's
     };
     previous.addEventListener('click', () => change(-1));
     next.addEventListener('click', () => change(1));
-    controls.append(h('p', {}, 'One country snapshot. Review every slide before downloading.'), previous, counter, next);
+    controls.append(h('p', {}, '单个国家快照。下载前请逐页检查。'), previous, counter, next);
     renderStory();
   }
-  const download = h('button', { type: 'button', className: 'cdp-action-btn cdp-export-primary' }, kind === 'story' ? 'Download story HTML' : 'Download report HTML') as HTMLButtonElement;
+  const download = h('button', { type: 'button', className: 'cdp-action-btn cdp-export-primary' }, kind === 'story' ? '下载故事 HTML' : '下载报告 HTML') as HTMLButtonElement;
   download.addEventListener('click', async () => {
     if (download.disabled || signal.aborted) return;
     download.disabled = true;
-    status.textContent = 'Download requested. Waiting for confirmation.';
+    status.textContent = '已请求下载，正在等待确认。';
     try {
       const article = kind === 'report' ? paper : h('article', { className: 'cdp-output-paper' }, heading(),
         ...snapshot.story.map(item => h('section', { className: 'cdp-output-story-slide' }, h('h2', {}, item.title), item.content.cloneNode(true))));
@@ -181,7 +181,7 @@ export function createCountryBriefOutput(snapshot: BriefOutputSnapshot, kind: 's
     } finally { if (!signal.aborted) download.disabled = false; }
   });
   controls.append(download, status);
-  output.append(h('header', { className: 'cdp-output-header' }, close, h('h2', {}, kind === 'story' ? 'Create a story' : 'Export report')),
+  output.append(h('header', { className: 'cdp-output-header' }, close, h('h2', {}, kind === 'story' ? '创建故事' : '导出报告')),
     h('div', { className: 'cdp-output-layout' }, controls, paper));
   return output;
 }

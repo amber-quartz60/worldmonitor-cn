@@ -3551,6 +3551,7 @@ export class PanelLayoutManager implements AppModule {
 
     const next: Record<string, PanelConfig> = {};
     for (const [key, config] of Object.entries(panelSettings)) {
+      if (!ALL_PANELS[key] && !isDynamicPanel(key)) continue;
       next[key] = { ...config };
     }
     // Carry over panels missing from the snapshot: dynamic panels (custom

@@ -1213,13 +1213,19 @@ const ENERGY_MOBILE_MAP_LAYERS: MapLayers = {
 
 type PanelVariant = 'full' | 'tech' | 'finance' | 'commodity' | 'energy' | 'happy';
 
+function withoutLockedPanels(panels: Record<string, PanelConfig>): Record<string, PanelConfig> {
+  return Object.fromEntries(
+    Object.entries(panels).filter(([, config]) => config.premium !== 'locked'),
+  );
+}
+
 const VARIANT_PANEL_CONFIGS: Record<PanelVariant, Record<string, PanelConfig>> = {
-  full: FULL_PANELS,
-  tech: TECH_PANELS,
-  finance: FINANCE_PANELS,
-  commodity: COMMODITY_PANELS,
-  energy: ENERGY_PANELS,
-  happy: HAPPY_PANELS,
+  full: withoutLockedPanels(FULL_PANELS),
+  tech: withoutLockedPanels(TECH_PANELS),
+  finance: withoutLockedPanels(FINANCE_PANELS),
+  commodity: withoutLockedPanels(COMMODITY_PANELS),
+  energy: withoutLockedPanels(ENERGY_PANELS),
+  happy: withoutLockedPanels(HAPPY_PANELS),
 };
 
 function getVariantPanelConfigs(variant: string): Record<string, PanelConfig> | undefined {
@@ -1236,12 +1242,12 @@ export function isPanelNativeToVariant(panelId: string, variant: string): boolea
 
 /** All panels from all variants — canonical cross-variant registry. */
 export const ALL_PANELS: Record<string, PanelConfig> = {
-  ...HAPPY_PANELS,
-  ...COMMODITY_PANELS,
-  ...ENERGY_PANELS,
-  ...TECH_PANELS,
-  ...FINANCE_PANELS,
-  ...FULL_PANELS,
+  ...VARIANT_PANEL_CONFIGS.happy,
+  ...VARIANT_PANEL_CONFIGS.commodity,
+  ...VARIANT_PANEL_CONFIGS.energy,
+  ...VARIANT_PANEL_CONFIGS.tech,
+  ...VARIANT_PANEL_CONFIGS.finance,
+  ...VARIANT_PANEL_CONFIGS.full,
 };
 
 /** Per-variant canonical panel order (keys = which panels are enabled by default). */
