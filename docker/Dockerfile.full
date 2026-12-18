@@ -1,0 +1,48 @@
+# syntax=docker/dockerfile:1.7
+# =============================================================================
+# World Monitor — Full-data Chinese all-in-one image
+# =============================================================================
+# Combines the self-hosted app (nginx + Node API sidecar, with the Chinese
+# runtime auto-translation changes), a seeded Redis snapshot, the Upstash-
+# compatible Redis REST proxy, the AIS relay, and the seeder scripts/deps.
+#
+# Component images are built first by .github/workflows/publish-full-image.yml:
+#   wm-app:ci         <- Dockerfile
+#   wm-relay:ci       <- Dockerfile.relay
+#   wm-seeders:ci     <- Dockerfile.seeders
+#   wm-redis-rest:ci  <- docker/Dockerfile.redis-rest (context: docker/)
+#
+# The workflow also creates seed-data/dump.rdb by running the seeders against
+# a temporary Redis and persisting all keys (no TTL expiry on image load).
+# =============================================================================
+
+FROM wm-app:ci AS app
+FROM wm-relay:ci AS relay
+FROM wm-seeders:ci AS seeders
+FROM wm-redis-rest:ci AS redisrest
+
+FROM app
+
+USER root
+RUN apk add --no-cache redis coreutils curl
+
+COPY --from=relay --chown=appuser:appgroup /app /opt/relay
+COPY --from=seeders --chown=appuser:appgroup /app /opt/seeders
+COPY --from=redisrest --chown=appuser:appgroup /app /opt/redis-rest
+
+# nginx listens on the runtime PORT (Render injects PORT, default 8080).
+COPY docker/allinone/nginx.conf.template /etc/nginx/nginx.conf.template
+COPY --chown=appuser:appgroup docker/allinone/entrypoint-full.sh /app/entrypoint-full.sh
+COPY --chown=appuser:appgroup docker/allinone/seeders-loop-full.sh /app/seeders-loop-full.sh
+COPY --chown=appuser:appgroup seed-data/dump.rdb /app/seed-data/dump.rdb
+RUN chmod +x /app/entrypoint-full.sh /app/seeders-loop-full.sh && \
+    test -s /app/seed-data/dump.rdb
+
+USER appuser
+ENV PORT=8080 \
+    ENABLE_RELAY=1 \
+    ENABLE_SEEDERS=0 \
+    REDIS_MAXMEMORY=128mb
+
+EXPOSE 8080
+CMD ["/app/entrypoint-full.sh"]

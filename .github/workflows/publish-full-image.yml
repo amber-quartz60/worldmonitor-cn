@@ -1,0 +1,182 @@
+name: Publish full-data Chinese Docker image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly refresh of the baked seed snapshot (Sunday 03:17 UTC).
+    - cron: '17 3 * * 0'
+
+concurrency:
+  group: publish-full-image
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Build component images
+        run: |
+          set -euo pipefail
+          docker build --pull=false -t wm-app:ci .
+          docker build -t wm-relay:ci -f Dockerfile.relay .
+          docker build -t wm-seeders:ci -f Dockerfile.seeders .
+          docker build -t wm-redis-rest:ci -f docker/Dockerfile.redis-rest docker
+
+      - name: Seed Redis snapshot
+        env:
+          NASA_FIRMS_API_KEY: ${{ secrets.NASA_FIRMS_API_KEY }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          EIA_API_KEY: ${{ secrets.EIA_API_KEY }}
+          ALPHA_VANTAGE_API_KEY: ${{ secrets.ALPHA_VANTAGE_API_KEY }}
+          ACLED_EMAIL: ${{ secrets.ACLED_EMAIL }}
+          ACLED_PASSWORD: ${{ secrets.ACLED_PASSWORD }}
+          ACLED_ACCESS_TOKEN: ${{ secrets.ACLED_ACCESS_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          AISSTREAM_API_KEY: ${{ secrets.AISSTREAM_API_KEY }}
+          AVIATIONSTACK_API: ${{ secrets.AVIATIONSTACK_API }}
+          TRAVELPAYOUTS_API_TOKEN: ${{ secrets.TRAVELPAYOUTS_API_TOKEN }}
+          UCDP_ACCESS_TOKEN: ${{ secrets.UCDP_ACCESS_TOKEN }}
+          OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
+          OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
+          OPENAQ_API_KEY: ${{ secrets.OPENAQ_API_KEY }}
+          WAQI_API_KEY: ${{ secrets.WAQI_API_KEY }}
+          WINGBITS_API_KEY: ${{ secrets.WINGBITS_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          LLM_API_URL: ${{ secrets.LLM_API_URL }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+        run: |
+          set -euo pipefail
+          rm -rf seed-data
+          mkdir -p seed-data
+          chmod 777 seed-data
+          docker network create wm-seed
+          docker run -d --name wm-seed-redis --network wm-seed \
+            -v "$PWD/seed-data:/data" redis:7-alpine \
+            redis-server --appendonly no --save "" --dir /data --dbfilename dump.rdb
+          docker run -d --name wm-seed-redis-rest --network wm-seed \
+            -e SRH_CONNECTION_STRING=redis://wm-seed-redis:6379 \
+            -e SRH_TOKEN=seedtoken -e PORT=8080 wm-redis-rest:ci
+          for i in $(seq 1 30); do
+            if docker exec wm-seed-redis redis-cli ping >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          set +e
+          timeout 9000 docker run --rm --network wm-seed \
+            -v "$PWD/docker/allinone:/seed-scripts:ro" \
+            -e UPSTASH_REDIS_REST_URL=http://wm-seed-redis-rest:8080 \
+            -e UPSTASH_REDIS_REST_TOKEN=seedtoken \
+            -e REDIS_TOKEN=seedtoken \
+            -e SEEDERS_DIR=/app/scripts \
+            -e SEED_CONCURRENCY=6 \
+            -e SEED_TIMEOUT_SECONDS=180 \
+            -e "NASA_FIRMS_API_KEY=${NASA_FIRMS_API_KEY:-}" \
+            -e "FINNHUB_API_KEY=${FINNHUB_API_KEY:-}" \
+            -e "FRED_API_KEY=${FRED_API_KEY:-}" \
+            -e "EIA_API_KEY=${EIA_API_KEY:-}" \
+            -e "ALPHA_VANTAGE_API_KEY=${ALPHA_VANTAGE_API_KEY:-}" \
+            -e "ACLED_EMAIL=${ACLED_EMAIL:-}" \
+            -e "ACLED_PASSWORD=${ACLED_PASSWORD:-}" \
+            -e "ACLED_ACCESS_TOKEN=${ACLED_ACCESS_TOKEN:-}" \
+            -e "CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN:-}" \
+            -e "AISSTREAM_API_KEY=${AISSTREAM_API_KEY:-}" \
+            -e "AVIATIONSTACK_API=${AVIATIONSTACK_API:-}" \
+            -e "TRAVELPAYOUTS_API_TOKEN=${TRAVELPAYOUTS_API_TOKEN:-}" \
+            -e "UCDP_ACCESS_TOKEN=${UCDP_ACCESS_TOKEN:-}" \
+            -e "OPENSKY_CLIENT_ID=${OPENSKY_CLIENT_ID:-}" \
+            -e "OPENSKY_CLIENT_SECRET=${OPENSKY_CLIENT_SECRET:-}" \
+            -e "OPENAQ_API_KEY=${OPENAQ_API_KEY:-}" \
+            -e "WAQI_API_KEY=${WAQI_API_KEY:-}" \
+            -e "WINGBITS_API_KEY=${WINGBITS_API_KEY:-}" \
+            -e "OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}" \
+            -e "LLM_API_URL=${LLM_API_URL:-}" \
+            -e "LLM_API_KEY=${LLM_API_KEY:-}" \
+            -e "LLM_MODEL=${LLM_MODEL:-}" \
+            wm-seeders:ci node /seed-scripts/run-seeders-parallel.mjs
+          seed_rc=$?
+          set -e
+          echo "seeding finished with code ${seed_rc}; continuing with completed keys"
+          key_count="$(docker exec wm-seed-redis redis-cli DBSIZE || true)"
+          echo "seeded redis keys: ${key_count}"
+          docker exec wm-seed-redis redis-cli EVAL \
+            "local ks=redis.call('keys','*'); for i=1,#ks do redis.call('persist',ks[i]) end; return #ks" 0
+          docker exec wm-seed-redis redis-cli SAVE
+          ls -lh seed-data/dump.rdb
+          sudo chmod 644 seed-data/dump.rdb || true
+          docker rm -f wm-seed-redis wm-seed-redis-rest || true
+          docker network rm wm-seed || true
+
+      - name: Build full-data image
+        run: |
+          set -euo pipefail
+          docker build -t wm-full:ci -f docker/Dockerfile.full .
+
+      - name: Smoke test full-data image
+        run: |
+          set -euo pipefail
+          docker run -d --name wm-full-smoke -p 8080:8080 \
+            -e WM_SESSION_SECRET="$(openssl rand -hex 32)" \
+            wm-full:ci
+          cleanup() {
+            echo "--- container logs (tail) ---"
+            docker logs wm-full-smoke 2>&1 | tail -80 || true
+            echo "--- memory ---"
+            docker stats --no-stream wm-full-smoke || true
+            docker rm -f wm-full-smoke >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          for i in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8080/; then break; fi
+            sleep 1
+          done
+          echo "GET /: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)"
+          echo "GET /pro/: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/pro/)"
+          echo "GET /api/sidecar-health: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/sidecar-health)"
+          echo "GET /auto-translate.js: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/auto-translate.js)"
+
+          trans="$(curl -fsS -X POST http://127.0.0.1:8080/api/translate \
+            -H 'Content-Type: application/json' \
+            -d '{"texts":["Breaking news: officials confirm ceasefire"],"targetLang":"zh-CN"}')"
+          echo "translate response: ${trans}"
+          echo "${trans}" | grep -q '突发新闻'
+
+          keys="$(docker exec wm-full-smoke redis-cli DBSIZE)"
+          echo "embedded redis keys: ${keys}"
+          [ "${keys}" -gt 0 ]
+          curl -fsS http://127.0.0.1:8080/api/health?compact=1 | head -c 500 || true
+          echo
+
+      - name: Login to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Tag and push image
+        env:
+          IMAGE: ghcr.io/amber-quartz60/worldmonitor-cn
+        run: |
+          set -euo pipefail
+          TAG_DATE="$(date -u +%Y%m%d)"
+          TAG_SHA="${GITHUB_SHA::7}"
+          docker tag wm-full:ci "${IMAGE}:latest"
+          docker tag wm-full:ci "${IMAGE}:full-${TAG_DATE}"
+          docker tag wm-full:ci "${IMAGE}:sha-${TAG_SHA}"
+          docker push "${IMAGE}:latest"
+          docker push "${IMAGE}:full-${TAG_DATE}"
+          docker push "${IMAGE}:sha-${TAG_SHA}"
+          echo "Published ${IMAGE}:latest"

@@ -1,0 +1,473 @@
+{
+  "schemaVersion": 1,
+  "querySetId": "seo-ai-visibility-v3",
+  "reviewedAt": "2026-11-29",
+  "reviewNotes": "Replaces the twenty-five unreported long-tail prompts of seo-ai-visibility-v1/v2 with twenty-five active searches observed in Search Console and US Google AI Overview citations on 2026-11-29. Keeps all eight Search Console-reported queries from v2 and adds the high-volume /crises/, /tools/, /chokepoints/, /countries/, /blog/, /docs/, and /pro clusters so weekly scorecards track real demand instead of unreported strings.",
+  "queries": [
+    {
+      "id": "q01",
+      "query": "world monitor",
+      "intent": "branded_entity",
+      "targetAudience": "Returning and brand-aware users searching for World Monitor",
+      "targetPage": {
+        "family": "homepage",
+        "url": "https://www.worldmonitor.app/"
+      },
+      "conversionGoal": "Reach the official site and launch the dashboard",
+      "referenceEntities": [
+        {
+          "role": "source",
+          "name": "World Monitor GitHub repository",
+          "url": "https://github.com/koala73/worldmonitor"
+        }
+      ]
+    },
+    {
+      "id": "q02",
+      "query": "worldmonitor",
+      "intent": "branded_entity",
+      "targetAudience": "Returning and brand-aware users typing the single-word brand",
+      "targetPage": {
+        "family": "homepage",
+        "url": "https://www.worldmonitor.app/"
+      },
+      "conversionGoal": "Reach the official site and launch the dashboard",
+      "referenceEntities": [
+        {
+          "role": "source",
+          "name": "World Monitor GitHub repository",
+          "url": "https://github.com/koala73/worldmonitor"
+        }
+      ]
+    },
+    {
+      "id": "q03",
+      "query": "world monitor api",
+      "intent": "developer_agent",
+      "targetAudience": "Developers integrating World Monitor geopolitical and market data",
+      "targetPage": {
+        "family": "developer_mcp",
+        "url": "https://www.worldmonitor.app/docs/api-reference"
+      },
+      "conversionGoal": "Inspect API docs and create an API key",
+      "referenceEntities": [
+        {
+          "role": "source",
+          "name": "World Monitor OpenAPI specification",
+          "url": "https://www.worldmonitor.app/openapi.json"
+        }
+      ]
+    },
+    {
+      "id": "q04",
+      "query": "world monitor mcp",
+      "intent": "developer_agent",
+      "targetAudience": "AI agent builders connecting Claude, ChatGPT, or IDE agents to World Monitor",
+      "targetPage": {
+        "family": "developer_mcp",
+        "url": "https://www.worldmonitor.app/docs/mcp-overview"
+      },
+      "conversionGoal": "Connect an MCP client via agent-connect",
+      "referenceEntities": [
+        {
+          "role": "source",
+          "name": "Model Context Protocol specification",
+          "url": "https://modelcontextprotocol.io/"
+        }
+      ]
+    },
+    {
+      "id": "q05",
+      "query": "world monitor pro",
+      "intent": "evaluation",
+      "targetAudience": "Analysts evaluating paid World Monitor Pro plans and API quotas",
+      "targetPage": {
+        "family": "pricing",
+        "url": "https://www.worldmonitor.app/pro"
+      },
+      "conversionGoal": "Review Pro plans and start checkout",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "Dataminr",
+          "url": "https://www.dataminr.com/"
+        }
+      ]
+    },
+    {
+      "id": "q06",
+      "query": "liveuamap alternative",
+      "intent": "evaluation",
+      "targetAudience": "OSINT and conflict-map users comparing alternatives to Liveuamap",
+      "targetPage": {
+        "family": "compare",
+        "url": "https://www.worldmonitor.app/compare/liveuamap-alternatives/"
+      },
+      "conversionGoal": "Compare capabilities and launch the live map",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "Liveuamap",
+          "url": "https://liveuamap.com/"
+        }
+      ]
+    },
+    {
+      "id": "q07",
+      "query": "osint dashboard",
+      "intent": "category_definition",
+      "targetAudience": "OSINT practitioners, journalists, and security analysts",
+      "targetPage": {
+        "family": "blog",
+        "url": "https://www.worldmonitor.app/blog/posts/osint-for-everyone-open-source-intelligence-democratized/"
+      },
+      "conversionGoal": "Open the live OSINT dashboard",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "Liveuamap",
+          "url": "https://liveuamap.com/"
+        },
+        {
+          "role": "source",
+          "name": "GDELT Project",
+          "url": "https://www.gdeltproject.org/"
+        }
+      ]
+    },
+    {
+      "id": "q08",
+      "query": "osint world map",
+      "intent": "category_definition",
+      "targetAudience": "Analysts and researchers looking for an interactive OSINT world map",
+      "targetPage": {
+        "family": "dashboard",
+        "url": "https://www.worldmonitor.app/dashboard"
+      },
+      "conversionGoal": "Launch the live map and toggle intelligence layers",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "Liveuamap",
+          "url": "https://liveuamap.com/"
+        }
+      ]
+    },
+    {
+      "id": "q09",
+      "query": "global conflict tracker",
+      "intent": "use_case",
+      "targetAudience": "Analysts, journalists, and citizens tracking active global conflicts",
+      "targetPage": {
+        "family": "crises",
+        "url": "https://www.worldmonitor.app/crises/"
+      },
+      "conversionGoal": "Inspect active conflict trackers and open live map layers",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "CFR Global Conflict Tracker",
+          "url": "https://www.cfr.org/global-conflict-tracker"
+        },
+        {
+          "role": "source",
+          "name": "Uppsala Conflict Data Program",
+          "url": "https://ucdp.uu.se/"
+        }
+      ]
+    },
+    {
+      "id": "q10",
+      "query": "what wars are going on right now",
+      "intent": "use_case",
+      "targetAudience": "General and analyst searchers asking which wars are active today",
+      "targetPage": {
+        "family": "crises",
+        "url": "https://www.worldmonitor.app/crises/"
+      },
+      "conversionGoal": "Review active wars and open conflict layers on the live map",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "Wikipedia List of ongoing armed conflicts",
+          "url": "https://en.wikipedia.org/wiki/List_of_ongoing_armed_conflicts"
+        },
+        {
+          "role": "source",
+          "name": "ACLED Conflict Index",
+          "url": "https://acleddata.com/conflict-index/"
+        }
+      ]
+    },
+    {
+      "id": "q11",
+      "query": "wars happening right now",
+      "intent": "use_case",
+      "targetAudience": "Searchers looking for a current list of active wars",
+      "targetPage": {
+        "family": "crises",
+        "url": "https://www.worldmonitor.app/crises/"
+      },
+      "conversionGoal": "Review active wars and launch the dashboard",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "CFR Global Conflict Tracker",
+          "url": "https://www.cfr.org/global-conflict-tracker"
+        }
+      ]
+    },
+    {
+      "id": "q12",
+      "query": "what countries are in war right now",
+      "intent": "use_case",
+      "targetAudience": "Searchers checking which countries are experiencing active armed conflict",
+      "targetPage": {
+        "family": "crises",
+        "url": "https://www.worldmonitor.app/crises/"
+      },
+      "conversionGoal": "Inspect country conflict status and open country briefs",
+      "referenceEntities": [
+        {
+          "role": "source",
+          "name": "Uppsala Conflict Data Program",
+          "url": "https://ucdp.uu.se/"
+        }
+      ]
+    },
+    {
+      "id": "q13",
+      "query": "where is war happening right now",
+      "intent": "use_case",
+      "targetAudience": "Searchers looking for a geographic view of active wars (AIO-cited)",
+      "targetPage": {
+        "family": "crises",
+        "url": "https://www.worldmonitor.app/crises/"
+      },
+      "conversionGoal": "Open conflict and crisis layers on the live map",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "Liveuamap",
+          "url": "https://liveuamap.com/"
+        }
+      ]
+    },
+    {
+      "id": "q14",
+      "query": "global war news map",
+      "intent": "category_definition",
+      "targetAudience": "Searchers looking for a live global war news map (AIO-cited)",
+      "targetPage": {
+        "family": "homepage",
+        "url": "https://www.worldmonitor.app/"
+      },
+      "conversionGoal": "Launch the live map",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "Liveuamap",
+          "url": "https://liveuamap.com/"
+        }
+      ]
+    },
+    {
+      "id": "q15",
+      "query": "situation monitor",
+      "intent": "category_definition",
+      "targetAudience": "Operators and analysts looking for a real-time situation monitor (AIO-cited)",
+      "targetPage": {
+        "family": "homepage",
+        "url": "https://www.worldmonitor.app/"
+      },
+      "conversionGoal": "Launch the live dashboard",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "Monitor the Situation",
+          "url": "https://monitor-the-situation.com/"
+        }
+      ]
+    },
+    {
+      "id": "q16",
+      "query": "global intelligence dashboard",
+      "intent": "category_definition",
+      "targetAudience": "Risk teams and analysts searching for a global intelligence dashboard (AIO-cited)",
+      "targetPage": {
+        "family": "homepage",
+        "url": "https://www.worldmonitor.app/"
+      },
+      "conversionGoal": "Launch the dashboard and inspect Pro capabilities",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "Recorded Future",
+          "url": "https://www.recordedfuture.com/"
+        }
+      ]
+    },
+    {
+      "id": "q17",
+      "query": "world conflict tracker",
+      "intent": "use_case",
+      "targetAudience": "Researchers and analysts monitoring global conflicts",
+      "targetPage": {
+        "family": "crises",
+        "url": "https://www.worldmonitor.app/crises/"
+      },
+      "conversionGoal": "Inspect active crisis trackers",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "CFR Global Conflict Tracker",
+          "url": "https://www.cfr.org/global-conflict-tracker"
+        }
+      ]
+    },
+    {
+      "id": "q18",
+      "query": "debt clock live",
+      "intent": "use_case",
+      "targetAudience": "Macro and market readers checking live sovereign debt metrics (AIO-cited)",
+      "targetPage": {
+        "family": "tools",
+        "url": "https://www.worldmonitor.app/tools/national-debt-clock/"
+      },
+      "conversionGoal": "Use the live tool and continue to the finance dashboard",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "US Debt Clock",
+          "url": "https://www.usdebtclock.org/"
+        }
+      ]
+    },
+    {
+      "id": "q19",
+      "query": "fear and greed index live",
+      "intent": "use_case",
+      "targetAudience": "Traders and macro readers checking live market sentiment (AIO-cited)",
+      "targetPage": {
+        "family": "tools",
+        "url": "https://www.worldmonitor.app/tools/fear-and-greed-index/"
+      },
+      "conversionGoal": "Use the live sentiment tool and open market layers",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "CNN Fear & Greed Index",
+          "url": "https://www.cnn.com/markets/fear-and-greed"
+        }
+      ]
+    },
+    {
+      "id": "q20",
+      "query": "internet outages map",
+      "intent": "use_case",
+      "targetAudience": "Network operators and analysts monitoring live connectivity disruptions",
+      "targetPage": {
+        "family": "tools",
+        "url": "https://www.worldmonitor.app/tools/internet-outages/"
+      },
+      "conversionGoal": "Inspect live outage telemetry and launch the dashboard",
+      "referenceEntities": [
+        {
+          "role": "source",
+          "name": "Cloudflare Radar",
+          "url": "https://radar.cloudflare.com/"
+        }
+      ]
+    },
+    {
+      "id": "q21",
+      "query": "kerch strait",
+      "intent": "use_case",
+      "targetAudience": "Maritime and geopolitical analysts monitoring strategic chokepoints (AIO-cited)",
+      "targetPage": {
+        "family": "chokepoints",
+        "url": "https://www.worldmonitor.app/chokepoints/kerch-strait/"
+      },
+      "conversionGoal": "Open shipping and chokepoint layers on the live map",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "MarineTraffic",
+          "url": "https://www.marinetraffic.com/"
+        }
+      ]
+    },
+    {
+      "id": "q22",
+      "query": "country instability index",
+      "intent": "category_definition",
+      "targetAudience": "Country-risk analysts checking sovereign stability scores (AIO-cited)",
+      "targetPage": {
+        "family": "country_pages",
+        "url": "https://www.worldmonitor.app/countries/"
+      },
+      "conversionGoal": "Inspect country risk scores and open the live map",
+      "referenceEntities": [
+        {
+          "role": "source",
+          "name": "Fragile States Index",
+          "url": "https://fragilestatesindex.org/"
+        }
+      ]
+    },
+    {
+      "id": "q23",
+      "query": "natural disaster tracker",
+      "intent": "use_case",
+      "targetAudience": "Emergency and OSINT users tracking earthquakes, fires, and storms (AIO-cited)",
+      "targetPage": {
+        "family": "documentation",
+        "url": "https://www.worldmonitor.app/docs/natural-disasters"
+      },
+      "conversionGoal": "Review natural disaster telemetry and launch the map",
+      "referenceEntities": [
+        {
+          "role": "source",
+          "name": "USGS Earthquake Hazards Program",
+          "url": "https://earthquake.usgs.gov/"
+        }
+      ]
+    },
+    {
+      "id": "q24",
+      "query": "real-time radiation world map",
+      "intent": "use_case",
+      "targetAudience": "Analysts monitoring live radiation telemetry (AIO-cited)",
+      "targetPage": {
+        "family": "blog",
+        "url": "https://www.worldmonitor.app/blog/posts/real-time-radiation-monitoring-radnet-safecast/"
+      },
+      "conversionGoal": "Read radiation methodology and launch the live map",
+      "referenceEntities": [
+        {
+          "role": "source",
+          "name": "Safecast",
+          "url": "https://safecast.org/"
+        }
+      ]
+    },
+    {
+      "id": "q25",
+      "query": "pentagon pizza index",
+      "intent": "category_definition",
+      "targetAudience": "OSINT and geopolitical readers searching the Pentagon Pizza Index (AIO-cited)",
+      "targetPage": {
+        "family": "blog",
+        "url": "https://www.worldmonitor.app/blog/glossary/pentagon-pizza-index/"
+      },
+      "conversionGoal": "Read the glossary explainer and launch the dashboard",
+      "referenceEntities": [
+        {
+          "role": "competitor",
+          "name": "PizzINT Watch",
+          "url": "https://www.pizzint.watch/"
+        }
+      ]
+    }
+  ]
+}

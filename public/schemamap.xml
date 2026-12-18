@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Schema Feeds v0.1 Schema Map (SCHEMA_SPEC.md).
+     Publishes the site's structured-data feeds so agents fetch schema.org
+     JSONL and RSS feeds directly instead of extracting markup from HTML.
+     Published at the stable /schemamap.xml path and linked from agents.md,
+     llms.txt, and agent-view.json. Intentionally not yet advertised via a
+     `schemamap:` directive in robots.txt while Google Lighthouse's robots-txt
+     audit DIRECTIVE_SAFELIST omits `schemamap` (tracked in #4835). Resolution
+     guards in tests/deploy-config.test.mjs ensure every <loc> resolves to a
+     tracked file or a live route, so this file can never point at a 404. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:sf="http://schema.org/schemas/schemafeed/0.1">
+  <url>
+    <loc>https://www.worldmonitor.app/schema-feed.jsonl</loc>
+    <sf:contentType>structuredData/schema.org</sf:contentType>
+  </url>
+  <url>
+    <loc>https://www.worldmonitor.app/blog/rss.xml</loc>
+    <sf:contentType>structuredData/rss</sf:contentType>
+  </url>
+</urlset>

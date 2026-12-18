@@ -1,0 +1,437 @@
+import type { Command } from '@/config/commands';
+import {
+  commandMatchesSearchScope,
+  panelCommandTargetId,
+  resultMatchesSearchScope,
+  type SearchScope,
+} from '@/components/search-scope';
+import {
+  searchMatchIdentity,
+  type SearchCommandMatch,
+  type SearchEntityMatch,
+  type SearchMatch,
+  type SearchResult,
+  type SearchResultType,
+  type SearchableSource,
+} from '@/components/search-types';
+
+const MAX_COMMANDS = 5;
+const DESKTOP_MAX_RESULTS = 24;
+const MOBILE_MAX_RESULTS = 5;
+
+const RESULT_TYPE_PRIORITY: readonly SearchResultType[] = [
+  'flight',
+  // Ahead of news: a user who types a headline from an alert is looking for
+  // that alert, and on a phone only the first types fit.
+  'alert',
+  'news',
+  // Directly after loaded news: mobile shows five results, filled in this order.
+  'headline',
+  'prediction', 'market', 'earthquake', 'outage',
+  'conflict', 'hotspot', 'country',
+  'base', 'pipeline', 'cable', 'datacenter', 'nuclear', 'irradiator',
+  'techcompany', 'ailab', 'startup', 'techevent', 'techhq', 'accelerator',
+  'exchange', 'financialcenter', 'centralbank', 'commodityhub',
+];
+
+export interface SearchIndexQueryOptions {
+  rawInput: string;
+  scope: SearchScope;
+  sources: readonly SearchableSource[];
+  commands: readonly Command[];
+  isMobile: boolean;
+  flightPrefixEnabled: boolean;
+  isPanelCommandVisible(panelId: string): boolean;
+  isLayerCommandExecutable(layerKey: string): boolean;
+  isCommandVisible(command: Command): boolean;
+  isResultVisible(result: SearchResult): boolean;
+  resolveCommandLabel(command: Command): string;
+  resolveCommandCategoryLabel(command: Command): string;
+}
+
+export interface SearchIndexQueryResult {
+  query: string;
+  commandMatches: SearchCommandMatch[];
+  entityMatches: SearchEntityMatch[];
+  orderedMatches: SearchMatch[];
+  flightCallsign: string | null;
+}
+
+/**
+ * Compare the fields that define a searchable target, not its live display
+ * metadata. Source registration always replaces the payload, so subtitle-only
+ * changes must not invalidate an issued capability.
+ */
+export function searchSourceItemsEqual(
+  left: SearchableSource['items'],
+  right: SearchableSource['items'],
+): boolean {
+  return left.length === right.length && left.every((item, index) => {
+    const next = right[index];
+    return next !== undefined
+      && item.id === next.id
+      && item.title === next.title
+      && item.searchText === next.searchText;
+  });
+}
+
+const CONNECTIVE_QUERY_WORDS = new Set(['of', 'on', 'in', 'at', 'to', 'for', 'the', 'and']);
+
+/** Lowercase, fold diacritics, and normalize curly apostrophes for matching. */
+export function normalizeSearchText(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u2018\u2019]/g, "'");
+}
+
+function boundedEditDistance(a: string, b: string, maxDist: number): number {
+  if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const curr = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      const val = Math.min(
+        prev[j]! + 1,
+        curr[j - 1]! + 1,
+        prev[j - 1]! + cost,
+      );
+      curr.push(val);
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    prev = curr;
+  }
+  return prev[b.length]!;
+}
+
+/** Suggest up to `limit` visible commands close to a zero-result query (typo/prefix fallback). */
+export function suggestZeroResultCommands(
+  options: Omit<SearchIndexQueryOptions, 'sources' | 'isMobile' | 'flightPrefixEnabled' | 'isResultVisible'>,
+  limit = 5,
+): SearchCommandMatch[] {
+  const query = normalizeSearchText(options.rawInput).trim();
+  if (query.length < 3) return [];
+  const words = query.split(/\s+/).filter((w) => w.length >= 3 && !CONNECTIVE_QUERY_WORDS.has(w));
+  if (words.length === 0) return [];
+
+  const scored: Array<{ match: SearchCommandMatch; dist: number; prefixHit: number }> = [];
+  for (const command of options.commands) {
+    if (!commandMatchesSearchScope(options.scope, command.category)) continue;
+    if (!options.isCommandVisible(command)) continue;
+    const panelId = panelCommandTargetId(command.id);
+    if (panelId && !options.isPanelCommandVisible(panelId)) continue;
+    if (command.id.startsWith('layer:') && !options.isLayerCommandExecutable(command.id.slice(6))) continue;
+
+    const title = options.resolveCommandLabel(command);
+    const terms = [...command.keywords, title].map((term) => normalizeSearchText(term).trim()).filter(Boolean);
+    let bestDist = Infinity;
+    let prefixHit = 0;
+
+    for (const word of words) {
+      const maxDist = word.length >= 5 ? 2 : 1;
+      const prefix3 = word.slice(0, 3);
+      for (const term of terms) {
+        if (term.startsWith(prefix3) && Math.abs(term.length - word.length) <= 4) {
+          prefixHit = 1;
+        }
+        const dist = boundedEditDistance(word, term, maxDist);
+        if (dist <= maxDist && dist < bestDist) bestDist = dist;
+        if (term.includes(' ')) {
+          for (const part of term.split(/\s+/)) {
+            if (part.length < 3) continue;
+            const partDist = boundedEditDistance(word, part, maxDist);
+            if (partDist <= maxDist && partDist < bestDist) bestDist = partDist;
+          }
+        }
+      }
+    }
+
+    if (bestDist < Infinity) {
+      scored.push({
+        match: {
+          kind: 'command',
+          command,
+          score: 3 - bestDist,
+          title,
+          subtitle: options.resolveCommandCategoryLabel(command),
+        },
+        dist: bestDist,
+        prefixHit,
+      });
+    }
+  }
+
+  return scored
+    .sort((a, b) => (a.dist - b.dist) || (b.prefixHit - a.prefixHit))
+    .slice(0, limit)
+    .map((entry) => entry.match);
+}
+
+function matchCommands(
+  query: string,
+  options: SearchIndexQueryOptions,
+): SearchCommandMatch[] {
+  const normalizedQuery = normalizeSearchText(query);
+  if (normalizedQuery.length < 2) return [];
+  const matched: SearchCommandMatch[] = [];
+  // Every country's brief command carries "brief", so for "brief china" the
+  // whole-query score ties across all of them. Break that tie on how many
+  // query words a command matches ("brief south sudan": South Sudan matches
+  // three, Sudan two), then on how well: exact beats prefix beats substring,
+  // so "brief ukraine" picks Ukraine over Russia, whose aliases mention Ukraine.
+  const words = normalizedQuery.split(/\s+/).filter((word) => word.length >= 2);
+  // Words a command term rarely carries ("map of france", "brief on china");
+  // a command still covers the query without them.
+  const requiredWords = words.filter((word) => !CONNECTIVE_QUERY_WORDS.has(word));
+  const coverage = new Map<SearchCommandMatch, { matched: number; strength: number; countryNamePrefix: number; coversQuery: boolean }>();
+  const wordScore = (terms: string[], word: string): number => Math.max(0, ...terms.map((term) => (
+    term === word ? 3 : term.startsWith(word) ? 2 : term.includes(word) ? 1 : 0
+  )));
+  const wordCoverage = (terms: string[]): { matched: number; strength: number; coversQuery: boolean } => {
+    if (words.length < 2) return { matched: 0, strength: 0, coversQuery: false };
+    const scores = words.map((word) => wordScore(terms, word));
+    return {
+      matched: scores.filter((score) => score > 0).length,
+      strength: scores.reduce((sum, score) => sum + score, 0),
+      coversQuery: requiredWords.length > 0 && requiredWords.every((word) => wordScore(terms, word) > 0),
+    };
+  };
+
+  for (const command of options.commands) {
+    if (!commandMatchesSearchScope(options.scope, command.category)) continue;
+    if (!options.isCommandVisible(command)) continue;
+    const panelId = panelCommandTargetId(command.id);
+    if (panelId && !options.isPanelCommandVisible(panelId)) continue;
+    if (
+      command.id.startsWith('layer:')
+      && !options.isLayerCommandExecutable(command.id.slice(6))
+    ) continue;
+
+    const title = options.resolveCommandLabel(command);
+    const terms = [...command.keywords, title].map((term) => normalizeSearchText(term));
+    let bestScore = 0;
+    for (const term of terms) {
+      if (term.includes(normalizedQuery) || (term.length >= 3 && normalizedQuery.includes(term))) {
+        const score = term.trim() === normalizedQuery ? 3 : term.startsWith(normalizedQuery) ? 2 : 1;
+        if (score > bestScore) bestScore = score;
+      }
+    }
+    const cov = wordCoverage(terms);
+    // Multi-word queries whose tokens match different keywords/title parts
+    // (e.g. "stock market" matching "stocks" + "markets") still qualify.
+    if (bestScore === 0 && requiredWords.length >= 2 && cov.coversQuery) {
+      bestScore = 1;
+    }
+    if (bestScore > 0) {
+      const match: SearchCommandMatch = {
+        kind: 'command',
+        command,
+        score: bestScore,
+        title,
+        subtitle: options.resolveCommandCategoryLabel(command),
+      };
+      matched.push(match);
+      const { canonicalCountryName } = command;
+      const countryNamePrefix = Number(canonicalCountryName !== undefined && (
+        normalizeSearchText(command.label).startsWith(normalizedQuery)
+        || normalizeSearchText(canonicalCountryName).startsWith(normalizedQuery)
+      ));
+      coverage.set(match, { ...cov, countryNamePrefix });
+    }
+  }
+
+  // For multi-word queries ("brief china", "map france"), drop commands that
+  // only matched a subset of words (e.g., boilerplate "brief" across every
+  // country) once at least one command covers every non-connective query word.
+  const fullCoverage = words.length >= 2
+    ? matched.filter((match) => coverage.get(match)!.coversQuery)
+    : [];
+  const candidates = fullCoverage.length > 0 ? fullCoverage : matched;
+
+  // Break remaining ties in favor of a country whose name starts with the query.
+  return candidates
+    .sort((left, right) => (right.score - left.score)
+      || (coverage.get(right)!.matched - coverage.get(left)!.matched)
+      || (coverage.get(right)!.strength - coverage.get(left)!.strength)
+      || (coverage.get(right)!.countryNamePrefix - coverage.get(left)!.countryNamePrefix))
+    .slice(0, MAX_COMMANDS);
+}
+
+// What alert channels put before a headline: the email subject prefix and the
+// severity tag that opens a Telegram, Slack or Discord message
+// (scripts/notification-relay.cjs formatSubject, formatMessage). A subject or
+// message line pasted whole searches for the headline it carries.
+const ALERT_WORDING_PREFIX = /^(?:worldmonitor alert:|\[(?:critical|high|medium|low|info)\])\s*/;
+
+function withoutAlertWording(query: string): string {
+  return query.replace(ALERT_WORDING_PREFIX, '') || query;
+}
+
+function resultPerTypeLimit(type: SearchResultType, isMobile: boolean): number {
+  if (isMobile) return 2;
+  if (type === 'news') return 6;
+  if (type === 'headline') return 8;
+  if (type === 'alert') return 5;
+  if (type === 'country') return 4;
+  return 3;
+}
+
+const FLIGHT_TOPIC_WORDS = new Set(['radar', 'news', 'delays', 'tracker', 'status', 'map', 'layer']);
+
+/**
+ * Pure matching/ranking implementation shared by the command-deck UI and
+ * programmatic dashboard search. It never writes DOM, recent-search, modal,
+ * analytics, or dashboard state.
+ */
+export function querySearchIndex(options: SearchIndexQueryOptions): SearchIndexQueryResult {
+  const query = options.rawInput.toLowerCase().trim();
+  if (!query) {
+    return {
+      query,
+      commandMatches: [],
+      entityMatches: [],
+      orderedMatches: [],
+      flightCallsign: null,
+    };
+  }
+
+  const byType = new Map<SearchResultType, (SearchResult & { _score: number })[]>();
+  let flightCallsign: string | null = null;
+  const flightArg = query.startsWith('flight ') ? query.slice(7).trim() : '';
+  const flightPrefixAllowed = (
+    query.startsWith('flight ')
+    && flightArg.length > 0
+    && !FLIGHT_TOPIC_WORDS.has(flightArg)
+    && options.flightPrefixEnabled
+    && resultMatchesSearchScope(options.scope, 'flight')
+  );
+  const commandMatches = flightPrefixAllowed ? [] : matchCommands(query, options);
+
+  if (flightPrefixAllowed) {
+    const callsign = query.slice(7).trim().toUpperCase();
+    if (callsign) {
+      flightCallsign = callsign;
+      const flightSource = options.sources.find((source) => source.type === 'flight');
+      if (flightSource?.items.length) {
+        byType.set('flight', flightSource.items
+          .filter((item) => item.title.toUpperCase().includes(callsign))
+          .map((item) => ({
+            type: 'flight' as const,
+            id: item.id,
+            title: item.title,
+            subtitle: item.subtitle,
+            data: item.data,
+            _score: item.title.toUpperCase().startsWith(callsign) ? 2 : 1,
+          }))
+          .filter((result) => options.isResultVisible({
+            type: result.type,
+            id: result.id,
+            title: result.title,
+            subtitle: result.subtitle,
+            data: result.data,
+          })));
+      }
+    }
+  }
+
+  const entityQuery = normalizeSearchText(withoutAlertWording(query));
+  const entityWords = entityQuery
+    .split(/\s+/)
+    .filter((word) => word.length >= 2 && !CONNECTIVE_QUERY_WORDS.has(word));
+  for (const source of options.sources) {
+    if (!resultMatchesSearchScope(options.scope, source.type)) continue;
+    for (const item of source.items) {
+      const titleLower = normalizeSearchText(item.title);
+      const subtitleLower = item.subtitle ? normalizeSearchText(item.subtitle) : '';
+      const searchTextLower = item.searchText ? normalizeSearchText(item.searchText) : '';
+      const wholeMatch = (
+        titleLower.includes(entityQuery)
+        || subtitleLower.includes(entityQuery)
+        || searchTextLower.includes(entityQuery)
+      );
+      let multiWordMatch = false;
+      if (
+        !wholeMatch
+        && entityWords.length >= 2
+        && source.type !== 'news'
+        && source.type !== 'headline'
+        && source.type !== 'alert'
+      ) {
+        const combined = `${titleLower} ${subtitleLower} ${searchTextLower}`;
+        multiWordMatch = entityWords.every((word) => combined.includes(word));
+      }
+      if (!wholeMatch && !multiWordMatch) continue;
+
+      const matches = byType.get(source.type) ?? [];
+      const result = {
+        type: source.type,
+        id: item.id,
+        title: item.title,
+        subtitle: item.subtitle,
+        data: item.data,
+        // A title that is the whole query outranks a prefix match, so a
+        // pasted headline lists the item it names first.
+        _score: wholeMatch
+          ? (
+            titleLower.trim() === entityQuery ? 3 : (
+              titleLower.startsWith(entityQuery)
+              || subtitleLower.startsWith(entityQuery)
+              || searchTextLower.startsWith(entityQuery)
+            ) ? 2 : 1
+          )
+          : 1,
+      };
+      if (!options.isResultVisible({
+        type: result.type,
+        id: result.id,
+        title: result.title,
+        subtitle: result.subtitle,
+        data: result.data,
+      })) continue;
+      matches.push(result);
+      byType.set(source.type, matches);
+    }
+  }
+
+  const maxEntityResults = options.isMobile ? MOBILE_MAX_RESULTS : DESKTOP_MAX_RESULTS;
+  const entityMatches: SearchEntityMatch[] = [];
+  const seenIdentities = new Set<string>();
+  for (const type of RESULT_TYPE_PRIORITY) {
+    const matches = byType.get(type) ?? [];
+    matches.sort((left, right) => right._score - left._score);
+    let acceptedForType = 0;
+    for (const match of matches) {
+      const candidate: SearchEntityMatch = {
+        kind: 'result',
+        score: match._score,
+        result: {
+          type: match.type,
+          id: match.id,
+          title: match.title,
+          subtitle: match.subtitle,
+          data: match.data,
+        },
+      };
+      const identity = searchMatchIdentity(candidate);
+      if (seenIdentities.has(identity)) continue;
+      seenIdentities.add(identity);
+      entityMatches.push(candidate);
+      acceptedForType += 1;
+      if (acceptedForType >= resultPerTypeLimit(type, options.isMobile)) break;
+    }
+    if (entityMatches.length >= maxEntityResults) break;
+  }
+  entityMatches.splice(maxEntityResults);
+
+  return {
+    query,
+    commandMatches,
+    entityMatches,
+    orderedMatches: [...commandMatches, ...entityMatches],
+    flightCallsign,
+  };
+}

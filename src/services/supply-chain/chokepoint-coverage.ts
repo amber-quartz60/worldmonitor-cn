@@ -1,0 +1,36 @@
+import { t } from '@/services/i18n';
+import type { ChokepointInfo, GetChokepointStatusResponse } from '@/generated/client/worldmonitor/supply_chain/v1/service_client';
+
+export function onlyNavigationWarningsMissing(rows: readonly ChokepointInfo[]): boolean {
+  return rows.length > 0 && rows.every(cp => cp.navigationalWarningsAvailable === false
+    && cp.aisSnapshotAvailable === true && cp.transitSummary?.dataAvailable === true);
+}
+
+export function chokepointCoverageWarning(
+  data: Pick<GetChokepointStatusResponse, 'chokepoints' | 'upstreamUnavailable'>,
+): string {
+  if (!data.upstreamUnavailable) return '';
+  const rows = data.chokepoints ?? [];
+  if (onlyNavigationWarningsMissing(rows)) {
+    return t('components.supplyChain.navigationWarningsUnavailable', {
+      total: rows.length,
+      defaultValue: 'Navigation warnings unavailable. AIS and transit data for {{total}}/{{total}}, 0 fully covered. Lower scores may reflect missing warnings.',
+    });
+  }
+  const sharedSourcesUp = rows.every((cp) => cp.navigationalWarningsAvailable === true && cp.aisSnapshotAvailable === true);
+  const missing = rows.filter((cp) => cp.transitSummary?.dataAvailable !== true);
+  if (sharedSourcesUp && missing.length > 0 && missing.length < rows.length) {
+    // English first paint has only en.shell.json, and the raw-key healer cannot
+    // restore the names into an interpolated string.
+    return t('components.supplyChain.partialTransitCoverage', {
+      names: missing.map((cp) => cp.name).join(', '),
+      defaultValue: '{{names}} transit data unavailable',
+    });
+  }
+  return t('components.supplyChain.upstreamUnavailable');
+}
+
+// Missing warnings can lower the reported band. Red is already the highest band.
+export function observedChokepointStatus(cp: ChokepointInfo): string {
+  return cp.navigationalWarningsAvailable === false && cp.status !== 'red' ? '' : cp.status;
+}
