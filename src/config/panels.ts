@@ -7,6 +7,7 @@ import { isDesktopRuntime } from '@/services/runtime';
 import { getSecretState } from '@/services/runtime-config';
 // boundary-ignore: isEntitled is a pure state check with no side effects
 import { isEntitled } from '@/services/entitlements';
+import { isSelfHostUnlocked } from '@/services/self-host-unlock';
 
 const _desktop = isDesktopRuntime();
 
@@ -1214,6 +1215,9 @@ const ENERGY_MOBILE_MAP_LAYERS: MapLayers = {
 type PanelVariant = 'full' | 'tech' | 'finance' | 'commodity' | 'energy' | 'happy';
 
 function withoutLockedPanels(panels: Record<string, PanelConfig>): Record<string, PanelConfig> {
+  // WM_SELF_HOST_UNLOCK=1 restores the original Pro panels (the server gateway
+  // and handlers bypass login/entitlement checks in the same mode).
+  if (isSelfHostUnlocked()) return panels;
   return Object.fromEntries(
     Object.entries(panels).filter(([, config]) => config.premium !== 'locked'),
   );

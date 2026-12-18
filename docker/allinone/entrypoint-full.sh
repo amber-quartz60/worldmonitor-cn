@@ -90,8 +90,13 @@ export SEED_TIMEOUT="${SEED_TIMEOUT:-120}"
 export SEED_INTERVAL_SECONDS="${SEED_INTERVAL_SECONDS:-21600}"
 
 # Render real-IP header config and nginx config (listen port comes from PORT).
+WM_SELF_HOST_UNLOCK_JS=false
+if [ "${WM_SELF_HOST_UNLOCK:-0}" = "1" ]; then
+  WM_SELF_HOST_UNLOCK_JS=true
+fi
+export WM_SELF_HOST_UNLOCK_JS
 node /app/render-nginx-realip.mjs
-envsubst '$LOCAL_API_PORT $LOCAL_API_TOKEN $PORT' < /etc/nginx/nginx.conf.template > /tmp/nginx.conf
+envsubst '$LOCAL_API_PORT $LOCAL_API_TOKEN $PORT $WM_SELF_HOST_UNLOCK_JS' < /etc/nginx/nginx.conf.template > /tmp/nginx.conf
 
 {
   cat <<'EOF'

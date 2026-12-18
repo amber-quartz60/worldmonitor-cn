@@ -23,6 +23,7 @@ import { getSecretState } from './runtime-config';
 import { isSelfHostKeyUnlocked } from './self-host-key';
 import { isProUser } from './widget-store';
 import { openUpgradePlans } from './upgrade-flow';
+import { isSelfHostUnlocked } from './self-host-unlock';
 
 export enum PanelGateReason {
   NONE = 'none',           // show content (pro user, or desktop with API key, or non-premium panel)
@@ -55,6 +56,7 @@ export enum PanelGateReason {
  * signals that aren't already covered by isProUser.
  */
 export function hasPremiumAccess(authState?: AuthSession): boolean {
+  if (isSelfHostUnlocked()) return true;
   return readPremiumAccessGrant(authState) !== 'none';
 }
 

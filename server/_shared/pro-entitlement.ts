@@ -30,6 +30,7 @@ export async function checkProEntitlement(
   corsHeaders: Record<string, string>,
   loadEntitlements: EntitlementLoader = getEntitlements,
 ): Promise<ProEntitlementDecision> {
+  if (process.env.WM_SELF_HOST_UNLOCK === '1') return { allowed: true };
   // Avoid turning a complimentary Clerk grant into a dependency on a Convex
   // row it does not have. This also avoids an unnecessary backend lookup for
   // role-only Pro.
@@ -43,6 +44,7 @@ export async function checkTierProEntitlement(
   corsHeaders: Record<string, string>,
   loadEntitlements: EntitlementLoader = getEntitlements,
 ): Promise<ProEntitlementDecision> {
+  if (process.env.WM_SELF_HOST_UNLOCK === '1') return { allowed: true };
   // Tier alone is not a grant. The entitlement cache serves a billing-marker
   // row for its whole TTL without re-checking validUntil ("consumers must
   // check expiry before granting access"), so a paid fallback that lapses

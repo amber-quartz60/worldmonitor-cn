@@ -18,6 +18,7 @@ import { getCurrentClerkUser } from './clerk';
 import { hasAccountEmbedAccess } from '../../shared/embed-access';
 import { hasTabFocus } from '../../shared/tab-focus-access';
 import { hasTravelRiskAssessment } from '../../shared/travel-risk-access';
+import { isSelfHostUnlocked } from './self-host-unlock';
 
 export interface EntitlementState {
   planKey: string;
@@ -373,6 +374,7 @@ export function hasTravelRiskAssessmentForAccount(): boolean {
  * Check whether the user's tier meets or exceeds the given minimum.
  */
 export function hasTier(minTier: number): boolean {
+  if (isSelfHostUnlocked()) return true;
   if (currentState === null) return false;
   return currentState.features.tier >= minTier;
 }
@@ -398,6 +400,7 @@ export function isEntitlementActive(
  * Returns true if entitlement data exists, plan is not free, and hasn't expired.
  */
 export function isEntitled(): boolean {
+  if (isSelfHostUnlocked()) return true;
   return isEntitlementActive(currentState, Date.now());
 }
 

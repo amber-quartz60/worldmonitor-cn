@@ -1702,8 +1702,12 @@ export function createDomainGateway(
       const getProbe = new Request(request.url, { method: 'GET', headers: request.headers });
       if (router.match(getProbe)) directLlmPolicyRequest = getProbe;
     }
-    const requiresDirectLlmQuota = !internalMcpVerified && await shouldReserveGatewayDirectLlmQuota(directLlmPolicyRequest, pathname);
-    const isTierGated = !internalMcpVerified && !isPublicNoAuthRpc && !seedRefreshVerified && !relayWarmPingVerified && getRequiredTier(pathname) !== null;
+    // Self-host unlock mode: this deployment intentionally has no Clerk/Convex
+    // backend. Treat every request as a trusted operator/enterprise principal
+    // so restored Pro panels and premium RPC handlers work without login.
+    const selfHostUnlock = process.env.WM_SELF_HOST_UNLOCK === '1';
+    const requiresDirectLlmQuota = !selfHostUnlock && !internalMcpVerified && await shouldReserveGatewayDirectLlmQuota(directLlmPolicyRequest, pathname);
+    const isTierGated = !selfHostUnlock && !internalMcpVerified && !isPublicNoAuthRpc && !seedRefreshVerified && !relayWarmPingVerified && getRequiredTier(pathname) !== null;
     // Docker self-hosting has no Clerk/Convex entitlement backend. Its browser
     // still obtains and presents a server-signed anonymous session, so that
     // proof remains the gateway authentication boundary on this one route.
@@ -1713,9 +1717,10 @@ export function createDomainGateway(
       (request.method === 'GET' || request.method === 'HEAD') &&
       pathname === COUNTRY_INTEL_BRIEF_PATH &&
       process.env.LOCAL_API_MODE === 'docker';
-    const needsLegacyProBearerGate = !internalMcpVerified && !isPublicNoAuthRpc && PREMIUM_RPC_PATHS.has(pathname) && !isTierGated;
+    const needsLegacyProBearerGate = !selfHostUnlock && !internalMcpVerified && !isPublicNoAuthRpc && PREMIUM_RPC_PATHS.has(pathname) && !isTierGated;
     const isProFreshCacheRpc = PRO_FRESH_CACHE_RPC_PATHS.has(pathname);
     const needsProFreshnessResolution =
+      !selfHostUnlock &&
       !internalMcpVerified &&
       !isPublicNoAuthRpc &&
       isProFreshCacheRpc &&
@@ -1729,7 +1734,7 @@ export function createDomainGateway(
     let sessionRole: 'free' | 'pro' | null = null;
     let quotaEntitlements: CachedEntitlements | null = null;
     let directLlmDailyLimit: number | null | undefined;
-    if (isTierGated || requiresDirectLlmQuota || needsProFreshnessResolution || (isCountryHistoryRpc && !internalMcpVerified && request.headers.has('Authorization'))) {
+    if (!selfHostUnlock && (isTierGated || requiresDirectLlmQuota || needsProFreshnessResolution || (isCountryHistoryRpc && !internalMcpVerified && request.headers.has('Authorization')))) {
       const session = await resolveClerkSession(request);
       if (session && 'reason' in session) {
         emitRequest(503, 'billing_verification_503', null);
@@ -1753,12 +1758,14 @@ export function createDomainGateway(
     // request). Telemetry stays attributed via the verified userId set
     // above; entitlement re-check (`features.tier ≥ 1 && mcpAccess`) was
     // already performed before flipping `internalMcpVerified = true`.
-    let keyCheck: { valid: boolean; required: boolean; error?: string; kind?: 'enterprise' | 'session' | 'user'; credential?: string } = internalMcpVerified || isPublicNoAuthRpc || seedRefreshVerified || relayWarmPingVerified || isSidecarOllamaTranslation
-      ? { valid: true, required: false }
-      : ((await validateApiKey(request, {
-          forceKey: ((isTierGated && !sessionUserId) || needsLegacyProBearerGate)
-            && !isDockerSelfHostCountryBrief,
-        })) as { valid: boolean; required: boolean; error?: string; kind?: 'enterprise' | 'session' | 'user'; credential?: string });
+    let keyCheck: { valid: boolean; required: boolean; error?: string; kind?: 'enterprise' | 'session' | 'user'; credential?: string } = selfHostUnlock
+      ? { valid: true, required: true, kind: 'enterprise', credential: 'self-host-unlock' }
+      : internalMcpVerified || isPublicNoAuthRpc || seedRefreshVerified || relayWarmPingVerified || isSidecarOllamaTranslation
+        ? { valid: true, required: false }
+        : ((await validateApiKey(request, {
+            forceKey: ((isTierGated && !sessionUserId) || needsLegacyProBearerGate)
+              && !isDockerSelfHostCountryBrief,
+          })) as { valid: boolean; required: boolean; error?: string; kind?: 'enterprise' | 'session' | 'user'; credential?: string });
 
     // User-owned API keys (wm_ prefix): when the static WORLDMONITOR_VALID_KEYS
     // check fails, try async Convex-backed validation for user-issued keys.

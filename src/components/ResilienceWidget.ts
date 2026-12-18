@@ -8,6 +8,7 @@ import { PanelGateReason, getPanelGateReason } from '@/services/panel-gating';
 import { loadStoredMissionPreset, onMissionPresetChange } from '@/services/mission-presets';
 import { trackProPreviewCta, trackProPreviewViewed } from '@/services/analytics';
 import { isProTierResolved } from '@/services/widget-store';
+import { isSelfHostUnlocked } from '@/services/self-host-unlock';
 import { getResilienceScore, type ResilienceDomain, type ResilienceScoreResponse } from '@/services/resilience';
 import { h, replaceChildren } from '@/utils/dom-utils';
 import {
@@ -147,7 +148,7 @@ export class ResilienceWidget {
       this.loading = false;
       this.currentData = null;
       this.accessDenied = error instanceof CountrySectionError && error.state === 'locked';
-      this.errorMessage = error instanceof Error ? error.message : 'Unable to load resilience score.';
+      this.errorMessage = error instanceof Error ? error.message : '无法加载韧性评分。';
       this.render();
     }
   }
@@ -207,7 +208,7 @@ export class ResilienceWidget {
    * behaves today while still fixing the common one.
    */
   private isAccessStillResolving(): boolean {
-    if (this.managed || isProTierResolved()) return false;
+    if (this.managed || isSelfHostUnlocked() || isProTierResolved()) return false;
     const status = getEntitlementVerificationStatus();
     return status === 'idle' || status === 'pending';
   }
@@ -225,13 +226,13 @@ export class ResilienceWidget {
       h(
         'div',
         { className: 'resilience-widget__header' },
-        h('h3', { className: 'cdp-card-title resilience-widget__title' }, 'Resilience Score'),
+        h('h3', { className: 'cdp-card-title resilience-widget__title' }, '韧性评分'),
         h(
           'span',
           {
             className: 'resilience-widget__help',
             title: METHODOLOGY_HELP_TITLE,
-            'aria-label': 'Resilience score methodology',
+            'aria-label': '韧性评分方法论',
           },
           '?',
         ),
@@ -243,7 +244,7 @@ export class ResilienceWidget {
 
   private renderBody(gateReason: PanelGateReason): HTMLElement {
     if (!this.currentCountryCode) {
-      return h('div', { className: 'cdp-card-body' }, this.makeEmpty('Resilience data loads when a country is selected.'));
+      return h('div', { className: 'cdp-card-body' }, this.makeEmpty('选择国家后加载韧性数据。'));
     }
 
     // `authState.isPending` covers only the Clerk half of "do we know this
@@ -259,8 +260,8 @@ export class ResilienceWidget {
     // Same class as the 2026-04-17/18 panel-overlay incident fixed in
     // panel-gating.ts and the renderPlanCheckingState guard in
     // UnifiedSettings.ts; this is the third surface.
-    if ((!this.managed && this.authState.isPending) || this.isAccessStillResolving()) {
-      return h('div', { className: 'cdp-card-body' }, this.makeLoading('Checking access…'));
+    if ((!this.managed && this.authState.isPending && !isSelfHostUnlocked()) || this.isAccessStillResolving()) {
+      return h('div', { className: 'cdp-card-body' }, this.makeLoading('正在检查访问权限…'));
     }
 
     if (gateReason !== PanelGateReason.NONE) {
@@ -268,16 +269,16 @@ export class ResilienceWidget {
     }
 
     if (this.loading) {
-      return h('div', { className: 'cdp-card-body' }, this.makeLoading('Loading resilience score…'));
+      return h('div', { className: 'cdp-card-body' }, this.makeLoading('正在加载韧性评分…'));
     }
 
-    if (this.accessDenied) return h('div', { className: 'cdp-card-body resilience-widget__locked', 'data-brief-state': 'locked' }, this.makeEmpty(this.errorMessage ?? 'This connection is not authorized for resilience data.'));
+    if (this.accessDenied) return h('div', { className: 'cdp-card-body resilience-widget__locked', 'data-brief-state': 'locked' }, this.makeEmpty(this.errorMessage ?? '当前连接无权访问韧性数据。'));
     if (this.errorMessage) {
       return this.renderError(this.errorMessage);
     }
 
     if (!this.currentData) {
-      return h('div', { className: 'cdp-card-body' }, this.makeEmpty('Resilience score unavailable.'));
+      return h('div', { className: 'cdp-card-body' }, this.makeEmpty('韧性评分暂不可用。'));
     }
 
     return this.renderScoreCard(this.currentData);
@@ -298,9 +299,9 @@ export class ResilienceWidget {
 
   private renderLocked(gateReason: PanelGateReason): HTMLElement {
     const description = gateReason === PanelGateReason.ANONYMOUS
-      ? 'Sign in to unlock premium resilience scores.'
-      : 'Upgrade to Pro to unlock resilience scores.';
-    const cta = gateReason === PanelGateReason.ANONYMOUS ? 'Sign In' : 'Upgrade to Pro';
+      ? '登录以解锁高级韧性评分。'
+      : '升级至 Pro 解锁韧性评分。';
+    const cta = gateReason === PanelGateReason.ANONYMOUS ? '登录' : '升级至 Pro';
 
     const preview = this.renderScoreCard(LOCKED_PREVIEW, true);
     preview.classList.add('resilience-widget__preview');
@@ -368,7 +369,7 @@ export class ResilienceWidget {
   }
 
   private async showAuthUnavailable(): Promise<void> {
-    const message = 'Sign-in is temporarily unavailable. Please try again.';
+    const message = '登录服务暂不可用，请重试。';
     try {
       const { showCheckoutErrorToast } = await import('@/services/checkout-error-toast');
       showCheckoutErrorToast(message);
@@ -390,7 +391,7 @@ export class ResilienceWidget {
           className: 'cdp-action-btn resilience-widget__retry',
           onclick: () => void this.refresh(),
         },
-        'Retry',
+        '重试',
       ),
     );
   }
@@ -461,7 +462,7 @@ export class ResilienceWidget {
           'span',
           {
             className: `resilience-widget__confidence${data.lowConfidence ? ' resilience-widget__confidence--low' : ''}`,
-            title: preview ? 'Preview only' : 'Coverage and imputation-based confidence signal.',
+            title: preview ? '仅预览' : '基于覆盖率和插补的置信度信号。',
           },
           formatResilienceConfidence(data),
         ),
@@ -477,7 +478,7 @@ export class ResilienceWidget {
                 'span',
                 {
                   className: 'resilience-widget__data-version',
-                  title: 'Date the static-seed bundle (Railway job) was last refreshed. Individual live inputs (conflict events, sanctions, prices) can be newer — see the per-dimension freshness badge for those.',
+                  title: '静态种子数据最近刷新日期；冲突事件、制裁、价格等实时输入可能更新，请查看各维度的新鲜度标记。',
                 },
                 dataVersionLabel,
               )]
@@ -493,7 +494,7 @@ export class ResilienceWidget {
       'div',
       {
         className: 'resilience-widget__dimension-grid',
-        title: 'Per-dimension data coverage. Hover a cell for the coverage percentage and observation provenance.',
+        title: '各维度数据覆盖率。悬停单元格可查看覆盖率和观测来源。',
       },
       ...dimensions.map((dim) => this.renderDimensionConfidenceCell(dim)),
     );

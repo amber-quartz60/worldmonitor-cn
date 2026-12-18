@@ -191,6 +191,15 @@ http {
       proxy_send_timeout 120s;
     }
 
+    # Runtime self-host unlock flag (WM_SELF_HOST_UNLOCK=1), read by the
+    # frontend before the app module boots. Same-origin script allowed by CSP.
+    location = /selfhost-config.js {
+      add_header X-Content-Type-Options "nosniff" always;
+      add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+      default_type application/javascript;
+      return 200 "window.__WM_SELF_HOST_UNLOCK__ = ${WM_SELF_HOST_UNLOCK_JS};\n";
+    }
+
     # SPA fallback — all other routes serve dashboard.html (the renamed entry)
     location / {
       add_header X-Content-Type-Options "nosniff" always;

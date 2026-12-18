@@ -10,6 +10,7 @@ import {
   readLegacySessionKey,
 } from '@/services/browser-key-session';
 import { isSelfHostKeyUnlocked, subscribeSelfHostKey } from '@/services/self-host-key';
+import { isSelfHostUnlocked } from '@/services/self-host-unlock';
 
 const STORAGE_KEY = 'wm-custom-widgets';
 const MAX_WIDGETS = 10;
@@ -283,6 +284,7 @@ export function isProWidgetEnabled(): boolean {
 
 export function isProUser(): boolean {
   return (
+    isSelfHostUnlocked() ||
     isWidgetFeatureEnabled() ||
     isProWidgetEnabled() ||
     getAuthState().user?.role === 'pro' ||

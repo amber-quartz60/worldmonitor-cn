@@ -69,7 +69,8 @@ import { isHeadlineMemoryEnabled } from '@/services/ai-flow-settings';
 import { t, getCurrentLanguage } from '@/services/i18n';
 import { copyText } from '@/utils/copy-text';
 import { trackCountrySelected, trackCountryBriefOpened } from '@/services/analytics';
-import { isDesktopRuntime } from '@/services/runtime';
+import { isDesktopRuntime, toApiUrl } from '@/services/runtime';
+import { premiumFetch } from '@/services/premium-fetch';
 import { raceWebMcpAbort, throwIfWebMcpAborted } from '@/services/webmcp';
 import type { StrategicPosturePanel } from '@/components/StrategicPosturePanel';
 import type { NewsItem } from '@/types';
@@ -1098,16 +1099,57 @@ export class CountryIntelManager implements AppModule {
     return this.mountCountryTimeline(code, country, this.currentCoverageEvents);
   }
 
-  private async fetchCountryIntelBrief(
-    _code: string,
-    _contextSnapshot: string,
-    _framework = '',
-  ): Promise<CountryIntelBriefResult> {
-    // The hosted AI brief endpoint is account/entitlement-gated. This build
-    // intentionally omits login/Pro features, so use the local Chinese signal
-    // summary fallback instead of showing a sign-in prompt.
-    return { brief: '', sources: [], evidence: [] };
+  private async fetchCountryIntelBrief(code: string, contextSnapshot: string, framework = ''): Promise<CountryIntelBriefResult> {
+    const lang = getCurrentLanguage();
+    const params = new URLSearchParams({ country_code: code, lang });
+    const trimmed = contextSnapshot.trim();
+    const effectiveFramework = framework.slice(0, 2000);
+    if (effectiveFramework && trimmed.length > 0) {
+      params.set('context', trimmed.slice(0, 3800));
+    }
+    if (effectiveFramework) {
+      params.set('framework', effectiveFramework);
+    }
+
+    const resp = await premiumFetch(toApiUrl(`/api/intelligence/v1/get-country-intel-brief?${params.toString()}`), {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: this.ctx.countryBriefPage?.signal,
+    });
+    if (!resp.ok) {
+      let accessNotice: CountryIntelBriefResult['accessNotice'];
+      if (!isDesktopRuntime() && (resp.status === 401 || resp.status === 403)) {
+        const { classifyDenialResponse, reconcileSessionDenial } = await import('@/services/premium-denial');
+        const denial = await classifyDenialResponse(resp, readClientEntitlementBelief(getAuthState()));
+        if (denial) {
+          const auth = getAuthState();
+          const verdict = reconcileSessionDenial(denial, auth.user !== null || auth.isPending);
+          accessNotice = verdict === 'sign_in_required' ? 'sign-in'
+            : verdict === 'upgrade_required' ? 'pro' : 'unavailable';
+        }
+      }
+      return { brief: '', sources: [], evidence: [], accessNotice };
+    }
+
+    const body = (await resp.json()) as {
+      brief?: string;
+      sources?: BriefSource[];
+      evidence?: unknown;
+      generatedAt?: string | number;
+      cached?: boolean;
+    };
+    return {
+      brief: typeof body.brief === 'string' ? body.brief.trim() : '',
+      sources: collectBriefSources(body.sources ?? [], 6),
+      evidence: Array.isArray(body.evidence)
+        ? body.evidence.filter((item): item is IntelBriefEvidence =>
+          !!item && typeof item === 'object' && typeof (item as IntelBriefEvidence).id === 'string')
+        : [],
+      generatedAt: body.generatedAt,
+      cached: body.cached,
+    };
   }
+
 
   private buildFallbackSignalLines(
     score: CountryScore | null,

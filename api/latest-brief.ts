@@ -196,6 +196,13 @@ export default async function handler(
     return jsonResponse({ error: 'Method not allowed' }, 405, { ...cors, Allow: 'GET, OPTIONS' });
   }
 
+  // Self-host unlock mode has no Clerk account to bind a per-user brief to.
+  // Return the normal "composing" payload so the restored panel renders its
+  // empty state instead of a 401 login wall.
+  if (process.env.WM_SELF_HOST_UNLOCK === '1') {
+    return jsonResponse({ status: 'composing', issueDate: todayInUtc() }, 200, cors);
+  }
+
   const authHeader = req.headers.get('Authorization') ?? '';
   const jwt = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
   if (!jwt) {

@@ -300,6 +300,17 @@ export async function requirePremiumRpcAccess<T extends RpcApiErrorLike>(
  * Resolves premium status and the user-bound identity for spend controls.
  */
 export async function resolvePremiumCallerIdentity(request: Request): Promise<PremiumCallerIdentity> {
+  if (process.env.WM_SELF_HOST_UNLOCK === '1') {
+    return {
+      isPremium: true,
+      userId: null,
+      kind: 'enterprise',
+      quotaExempt: false,
+      quotaUserId: 'self-host-unlock',
+      alarmPrincipal: 'self-host-unlock',
+      directLlmDailyLimit: 1_000_000,
+    };
+  }
   // Internal-MCP context: trusted markers are set by the gateway AFTER an
   // HMAC verification on `X-WM-MCP-Internal` succeeds. Inbound copies of
   // these headers are stripped at the gateway entry (defense-in-depth) so
