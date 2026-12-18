@@ -940,6 +940,7 @@ const HOST_ORIGINS = Object.freeze({
   'washingtonpost.com': 'US',
   'feeds.washingtonpost.com': 'US',
   'translate.googleapis.com': 'US',
+  'translate.google.com': 'US',
   'clients5.google.com': 'US',
   'api.mymemory.translated.net': 'IT',
 });

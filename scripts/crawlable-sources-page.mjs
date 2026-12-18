@@ -112,6 +112,7 @@ const SOURCE_DOMAIN_MATCHERS = [
 const SOURCE_DOMAIN_OVERRIDES = new Map([
   ['IODA (Georgia Tech)', 'infrastructure'],
   ['translate.googleapis.com', 'technology'],
+  ['translate.google.com', 'technology'],
   ['clients5.google.com', 'technology'],
   ['api.mymemory.translated.net', 'technology'],
   ['interactives.cnas.org', 'technology'],
